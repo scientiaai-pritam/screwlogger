@@ -40,7 +40,8 @@ approach with an **ETW (Event Tracing for Windows) consumer** of the
 
 **Config / install**
 - `capture_shares` (in `agent.yaml`) gates USB + browser-upload share tracking.
-  **Default OFF.**
+  **Default ON** (absent key = on, so auto-update alone enables it fleet-wide);
+  set `capture_shares: false` to opt a PC out.
 - `capture_smb` gates the ETW SMB network-share watcher. **Default OFF.** It only
   runs when both `capture_shares: true` and `capture_smb: true`. This deployment
   keeps SMB disabled — leave `capture_smb` false/omitted.

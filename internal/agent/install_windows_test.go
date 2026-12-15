@@ -23,8 +23,8 @@ func TestWriteConfig(t *testing.T) {
 		if cfg.ServerURL != "http://srv:8080" || cfg.Token != "sl_abc" || cfg.DataDir != `C:\ProgramData\monsvc` {
 			t.Fatalf("cfg = %+v, want server/token/default data dir", cfg)
 		}
-		if cfg.ShouldCaptureShares() {
-			t.Fatal("capture_shares must default off when not requested")
+		if !cfg.ShouldCaptureShares() {
+			t.Fatal("capture_shares must default on")
 		}
 		if cfg.ShouldCaptureSMB() {
 			t.Fatal("capture_smb must stay off for this deployment")
