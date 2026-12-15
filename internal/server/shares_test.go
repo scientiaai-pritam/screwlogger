@@ -69,6 +69,10 @@ func TestListShareEventsFilterAndOrder(t *testing.T) {
 	if len(all) != 3 || all[0].ID != "s2" || all[2].ID != "s1" {
 		t.Fatalf("order wrong: %+v", all)
 	}
+	// The panel lists every device at once, so each row names its PC.
+	if all[0].DeviceID != devID || all[0].DeviceName != "PC-1" {
+		t.Fatalf("row must carry its device: %+v", all[0])
+	}
 	// Medium filter restricts to usb.
 	usb, err := s.ListShareEvents(devID, protocol.MediumUSB, 0, 9999, 0)
 	if err != nil {

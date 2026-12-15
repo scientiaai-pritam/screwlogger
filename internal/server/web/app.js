@@ -575,7 +575,7 @@
       if (!shares.length) {
         var tr = document.createElement("tr");
         var td = document.createElement("td");
-        td.colSpan = 5;
+        td.colSpan = 6;
         td.className = "empty";
         td.textContent = "No file-sharing activity for this range.";
         tr.appendChild(td);
@@ -586,6 +586,7 @@
         var tr = document.createElement("tr");
         tr.innerHTML =
           "<td>" + esc(fmtTs(s.ts)) + "</td>" +
+          "<td>" + esc(s.device_name || "") + "</td>" +
           '<td><span class="medium-badge medium-' + esc(s.medium) + '">' + esc(mediumLabel(s.medium)) + "</span></td>" +
           '<td class="file-name" title="' + esc(s.path || s.file) + '">' + esc(s.file) + "</td>" +
           "<td>" + esc(s.destination || "") + "</td>" +

@@ -214,6 +214,8 @@ ORDER BY seconds DESC`, deviceClause(deviceID), appClause)
 // which file left the device, by which medium, to where, and when.
 type ShareEventRow struct {
 	ID          string `json:"id"`
+	DeviceID    string `json:"device_id"`
+	DeviceName  string `json:"device_name"`
 	TS          int64  `json:"ts"`
 	Medium      string `json:"medium"`
 	File        string `json:"file"`
@@ -231,17 +233,18 @@ func (s *Store) ListShareEvents(deviceID, medium string, from, to int64, limit i
 	} else if limit > 10000 {
 		limit = 10000
 	}
-	q := `SELECT id, ts, medium, file, path, destination, size_bytes FROM share_events WHERE ts >= ? AND ts < ?`
+	q := `SELECT s.id, s.device_id, d.name, s.ts, s.medium, s.file, s.path, s.destination, s.size_bytes
+		FROM share_events s JOIN devices d ON d.id = s.device_id WHERE s.ts >= ? AND s.ts < ?`
 	args := []any{from, to}
 	if deviceID != "" {
-		q += ` AND device_id = ?`
+		q += ` AND s.device_id = ?`
 		args = append(args, deviceID)
 	}
 	if medium != "" {
-		q += ` AND medium = ?`
+		q += ` AND s.medium = ?`
 		args = append(args, medium)
 	}
-	q += ` ORDER BY ts DESC LIMIT ?`
+	q += ` ORDER BY s.ts DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
@@ -251,7 +254,7 @@ func (s *Store) ListShareEvents(deviceID, medium string, from, to int64, limit i
 	var out []ShareEventRow
 	for rows.Next() {
 		var e ShareEventRow
-		if err := rows.Scan(&e.ID, &e.TS, &e.Medium, &e.File, &e.Path, &e.Destination, &e.SizeBytes); err != nil {
+		if err := rows.Scan(&e.ID, &e.DeviceID, &e.DeviceName, &e.TS, &e.Medium, &e.File, &e.Path, &e.Destination, &e.SizeBytes); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
