@@ -75,13 +75,15 @@ func TestShareShipperFlushAcksNothingOnError(t *testing.T) {
 	}
 }
 
-func TestShouldCaptureSharesDefaultsOff(t *testing.T) {
-	if (agent.Config{}).ShouldCaptureShares() {
-		t.Fatal("shares capture must default OFF")
+// Fleet agent.yaml files predate capture_shares, so the absent key must mean on
+// for auto-update alone to enable tracking; an explicit false still opts out.
+func TestShouldCaptureSharesDefaultsOn(t *testing.T) {
+	if !(agent.Config{}).ShouldCaptureShares() {
+		t.Fatal("shares capture must default ON when capture_shares is absent")
 	}
-	on := true
-	if !(agent.Config{CaptureShares: &on}).ShouldCaptureShares() {
-		t.Fatal("capture_shares:true must enable")
+	off := false
+	if (agent.Config{CaptureShares: &off}).ShouldCaptureShares() {
+		t.Fatal("capture_shares:false must disable")
 	}
 }
 
