@@ -24,6 +24,10 @@ const (
 	// usbDedupeWindow collapses the repeat notifications a single file copy
 	// produces (and re-adds of the same path) into one share event.
 	usbDedupeWindow = 5 * time.Second
+	// usbReleaseHold keeps a drive closed after Windows asked to remove it, so
+	// the 2s rescan does not reopen it mid-eject. If the eject was vetoed by
+	// another program, watching resumes after this hold.
+	usbReleaseHold = 15 * time.Second
 	// notifyBufBytes is the ReadDirectoryChanges buffer. A zero return length
 	// means it overflowed and that round's changes were lost — rare for human
 	// file copies, and the next copy is still caught.
@@ -42,13 +46,36 @@ type driveWatcher struct {
 	medium    string
 	mu        sync.Mutex
 	seen      map[string]time.Time
+	released  map[string]time.Time // drive root -> when it was closed for removal
 }
 
 func newDriveWatcher(now func() time.Time, driveType uint32, medium string) *driveWatcher {
 	if now == nil {
 		now = time.Now
 	}
-	return &driveWatcher{now: now, driveType: driveType, medium: medium, seen: map[string]time.Time{}}
+	return &driveWatcher{now: now, driveType: driveType, medium: medium,
+		seen: map[string]time.Time{}, released: map[string]time.Time{}}
+}
+
+// markReleased records that root's handle was closed because Windows is
+// removing the drive. Called from the removal-notification thread.
+func (w *driveWatcher) markReleased(root string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.released[root] = w.now()
+}
+
+// releasedRecently reports whether root was released for removal within
+// usbReleaseHold.
+func (w *driveWatcher) releasedRecently(root string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	t, ok := w.released[root]
+	if ok && w.now().Sub(t) >= usbReleaseHold {
+		delete(w.released, root)
+		return false
+	}
+	return ok
 }
 
 // NewUSBWatcher returns the removable-drive share watcher (DRIVE_REMOVABLE).
@@ -78,8 +105,17 @@ func (w *driveWatcher) Run(ctx context.Context, emit func(protocol.ShareEvent)) 
 	reconcile := func() {
 		cur := w.currentRoots()
 		for root := range cur {
-			if _, ok := watched[root]; ok {
-				continue
+			if m, ok := watched[root]; ok {
+				select {
+				case <-m.done: // watch ended (released for eject, or a read error): restart it
+					m.cancel()
+					delete(watched, root)
+				default:
+					continue
+				}
+			}
+			if w.releasedRecently(root) {
+				continue // eject in progress: reopening the drive would block it
 			}
 			r := root
 			dctx, cancel := context.WithCancel(ctx)
@@ -167,6 +203,12 @@ func (w *driveWatcher) watchDrive(ctx context.Context, root string, emit func(pr
 	}()
 	defer closeH()
 	defer close(stop)
+	// Close the handle when Windows asks to remove the drive, so "Safely
+	// Remove" is not refused while we watch it.
+	defer onDeviceRemoval(h, func() {
+		w.markReleased(root)
+		closeH()
+	})()
 
 	buf := make([]byte, notifyBufBytes)
 	for {
@@ -174,7 +216,9 @@ func (w *driveWatcher) watchDrive(ctx context.Context, root string, emit func(pr
 		err := windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true,
 			windows.FILE_NOTIFY_CHANGE_FILE_NAME, &retlen, nil, 0)
 		if err != nil {
-			if ctx.Err() == nil {
+			if w.releasedRecently(root) {
+				log.Printf("share(%s): %s: released for removal", w.medium, root)
+			} else if ctx.Err() == nil {
 				log.Printf("share(%s): read %s: %v", w.medium, root, err)
 			}
 			return
