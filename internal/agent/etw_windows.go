@@ -36,9 +36,9 @@ var (
 	procProcessTrace   = etwAdvapi32.NewProc("ProcessTrace")
 	procCloseTrace     = etwAdvapi32.NewProc("CloseTrace")
 
-	etwTdh                    = windows.NewLazySystemDLL("tdh.dll")
-	procTdhGetProperty        = etwTdh.NewProc("TdhGetProperty")
-	procTdhGetPropertySize    = etwTdh.NewProc("TdhGetPropertySize")
+	etwTdh                     = windows.NewLazySystemDLL("tdh.dll")
+	procTdhGetProperty         = etwTdh.NewProc("TdhGetProperty")
+	procTdhGetPropertySize     = etwTdh.NewProc("TdhGetPropertySize")
 	procTdhGetEventInformation = etwTdh.NewProc("TdhGetEventInformation")
 )
 

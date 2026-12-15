@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -24,9 +25,10 @@ var (
 )
 
 const (
-	gwOwner      = 4      // GetWindow(..., GW_OWNER)
+	gwOwner      = 4 // GetWindow(..., GW_OWNER)
 	dialogClass  = "#32770"
 	fileNameCmb  = 0x047C // cmb13: the classic Open dialog's file-name combo box
+	idOK         = 1      // the dialog's Open/Save button
 	wmGetText    = 0x000D
 	wmGetTextLen = 0x000E
 )
@@ -55,7 +57,20 @@ func (win32UploadProbe) Probe() dialogState {
 		return dialogState{} // a dialog with no owner window is not a browser picker
 	}
 	site := matchShareSite(windowExe(owner), windowText(owner))
+	if site == "" || isSaveDialog(windowText(hwnd), okButtonText(hwnd)) {
+		// Not a sharing site, or a Save (download) dialog: nothing is uploaded,
+		// so the file name is never read.
+		return dialogState{open: true}
+	}
 	return dialogState{open: true, site: site, file: dialogFileName(hwnd)}
+}
+
+// okButtonText returns the dialog's OK button caption ("Open" / "Save").
+func okButtonText(dlg uintptr) string {
+	if h, _, _ := procGetDlgItem.Call(dlg, idOK); h != 0 {
+		return controlText(h)
+	}
+	return ""
 }
 
 // uploadWatcher adapts the probe + tracker to the ShareWatcher interface so the
@@ -165,20 +180,30 @@ func controlText(hwnd uintptr) string {
 	return windows.UTF16ToString(buf[:r])
 }
 
-// firstEditText enumerates the dialog's descendant windows and returns the text
-// of the first non-empty Edit control.
-func firstEditText(dlg uintptr) string {
-	var found string
-	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+// The EnumChildWindows callback is built once. syscall.NewCallback never frees
+// a callback and the runtime aborts the process after ~2000 of them, so a
+// per-call closure killed the watcher after ~2000 one-second probes.
+var (
+	editScanMu    sync.Mutex
+	editScanFound string
+	enumEditCB    = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
 		if className(hwnd) != "Edit" {
 			return 1 // continue
 		}
 		if s := controlText(hwnd); s != "" {
-			found = s
+			editScanFound = s
 			return 0 // stop enumeration
 		}
 		return 1
 	})
-	procEnumChildWindow.Call(dlg, cb, 0)
-	return found
+)
+
+// firstEditText enumerates the dialog's descendant windows and returns the text
+// of the first non-empty Edit control.
+func firstEditText(dlg uintptr) string {
+	editScanMu.Lock()
+	defer editScanMu.Unlock()
+	editScanFound = ""
+	procEnumChildWindow.Call(dlg, enumEditCB, 0)
+	return editScanFound
 }

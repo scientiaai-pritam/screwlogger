@@ -72,3 +72,11 @@ func TestWatcherWritesShareOnUpload(t *testing.T) {
 		t.Fatal("watcher must stamp the share with an observation time")
 	}
 }
+
+// The dialog probe runs every second; each run used to build a new
+// syscall.NewCallback, and the runtime aborts the process after ~2000 of them.
+func TestFirstEditTextSurvivesRepeatedProbes(t *testing.T) {
+	for i := 0; i < 2500; i++ {
+		firstEditText(0x1) // invalid window: no children, but the callback is still passed
+	}
+}

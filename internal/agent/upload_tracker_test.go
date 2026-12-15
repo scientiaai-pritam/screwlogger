@@ -100,3 +100,23 @@ func TestParseDialogFiles(t *testing.T) {
 		}
 	}
 }
+
+// A Save dialog shares the Open dialog's class and file box; saving a download
+// from a WhatsApp Web / Drive tab must not be reported as an upload.
+func TestIsSaveDialog(t *testing.T) {
+	cases := []struct {
+		caption, ok string
+		want        bool
+	}{
+		{"Open", "&Open", false},
+		{"File Upload", "&Open", false},
+		{"Save As", "&Save", true},
+		{"Enter name of file to save to…", "", true},
+		{"", "&Save", true},
+	}
+	for _, c := range cases {
+		if got := isSaveDialog(c.caption, c.ok); got != c.want {
+			t.Fatalf("isSaveDialog(%q, %q)=%v, want %v", c.caption, c.ok, got, c.want)
+		}
+	}
+}

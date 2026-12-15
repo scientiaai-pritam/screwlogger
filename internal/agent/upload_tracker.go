@@ -103,6 +103,16 @@ func parseDialogFiles(raw string) []string {
 	return out
 }
 
+// isSaveDialog reports whether a browser file dialog is a Save (download)
+// dialog rather than an Open (upload) picker. Both share the #32770 class and
+// the file-name box, so only the caption ("Save As", Firefox's "Enter name of
+// file to save to…") or the OK button ("&Save") tells them apart.
+func isSaveDialog(caption, okText string) bool {
+	caption = strings.ToLower(caption)
+	okText = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(okText, "&", "")))
+	return strings.Contains(caption, "save") || strings.HasPrefix(okText, "save")
+}
+
 func cleanDialogName(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
