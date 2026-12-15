@@ -23,7 +23,16 @@ type Config struct {
 	// AutoUpdate enables the agent's periodic check against the server's
 	// /v1/agent/version endpoint and self-upgrade. Pointer semantics as above:
 	// absent defaults to on, `auto_update: false` disables it.
-	AutoUpdate          *bool         `yaml:"auto_update"`
+	AutoUpdate *bool `yaml:"auto_update"`
+	// CaptureShares enables file-sharing tracking (which file left the device by
+	// which medium — USB first). Unlike CaptureTitles it defaults to OFF: it
+	// captures file names, a more invasive signal, so it is strictly opt-in via
+	// `capture_shares: true`.
+	CaptureShares *bool `yaml:"capture_shares"`
+	// CaptureSMB enables ETW Microsoft-Windows-SMBClient network-share tracking.
+	// It only has effect when CaptureShares is also on. Defaults to OFF so USB /
+	// browser-upload share tracking can ship without SMB for this deployment.
+	CaptureSMB *bool `yaml:"capture_smb"`
 	PollInterval        time.Duration `yaml:"-"`
 	FlushInterval       time.Duration `yaml:"-"`
 	MaxBufferBytes      int64         `yaml:"-"`
@@ -37,6 +46,14 @@ func (c Config) ShouldCaptureTitles() bool { return c.CaptureTitles == nil || *c
 // AutoUpdateEnabled reports whether the agent self-upgrades. Absent config (nil)
 // defaults to on.
 func (c Config) AutoUpdateEnabled() bool { return c.AutoUpdate == nil || *c.AutoUpdate }
+
+// ShouldCaptureShares reports whether file-sharing tracking is on. Absent config
+// (nil) defaults to OFF — it must be explicitly enabled.
+func (c Config) ShouldCaptureShares() bool { return c.CaptureShares != nil && *c.CaptureShares }
+
+// ShouldCaptureSMB reports whether ETW SMB network-share tracking is on. Absent
+// config (nil) defaults to OFF. Requires ShouldCaptureShares() as well.
+func (c Config) ShouldCaptureSMB() bool { return c.CaptureSMB != nil && *c.CaptureSMB }
 
 // LoadConfig reads the agent YAML config and applies defaults (spec §3.1: idle 180s).
 func LoadConfig(path string) (Config, error) {

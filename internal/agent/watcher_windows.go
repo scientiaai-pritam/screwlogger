@@ -28,8 +28,15 @@ type WatcherDeps struct {
 	// Title is the optional foreground-title source. When CaptureTitles is set
 	// and Title is non-nil, the watcher reads the title for apps in the capture
 	// set and ships the extracted detail (browser page / Photoshop document).
-	Title          TitleSource
-	CaptureTitles  bool
+	Title         TitleSource
+	CaptureTitles bool
+	// Upload captures browser uploads by reading the file-open dialog. When
+	// CaptureShares is set and Upload is non-nil, the watcher polls it each tick
+	// and streams any confirmed upload to the service over the pipe as a share
+	// line. RunWatcher installs the Win32 probe when CaptureShares is set and
+	// Upload is nil.
+	Upload         UploadProbe
+	CaptureShares  bool
 	OwnSession     func() (uint32, error) // this process's session id
 	ConsoleSession func() uint32          // active console session id
 	Dial           func() (io.WriteCloser, error)
@@ -59,6 +66,10 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 	if deps.Dial == nil {
 		deps.Dial = dialSamplePipe
 	}
+	if deps.CaptureShares && deps.Upload == nil {
+		deps.Upload = NewUploadProbe()
+	}
+	var upload uploadTracker
 	interval, budget := deps.DialInterval, deps.DialBudget
 	if interval == 0 {
 		interval = watcherDialInterval
@@ -74,6 +85,11 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 		}
 		return err
 	}
+
+	// Network-share capture is no longer done here: it moved to the ETW
+	// SMBClient watcher, which runs machine-wide in the SYSTEM service and so
+	// does not depend on this user session's drive mappings. The in-session
+	// watcher now streams only browser-upload shares (which need the desktop).
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -110,6 +126,20 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 				log.Printf("watcher: pipe write: %v", err)
 				conn.Close()
 				conn = nil
+				continue
+			}
+			// Browser-upload capture: poll the file-open dialog and, on a
+			// confirmed upload, stream it to the service on the same connection.
+			if deps.CaptureShares && deps.Upload != nil {
+				for _, ev := range upload.step(deps.Upload.Probe()) {
+					ev.TS = time.Now().Unix()
+					if _, err := conn.Write(EncodeShare(ev)); err != nil {
+						log.Printf("watcher: pipe write (share): %v", err)
+						conn.Close()
+						conn = nil
+						break
+					}
+				}
 			}
 		}
 	}
