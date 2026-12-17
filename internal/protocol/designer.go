@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -14,25 +15,33 @@ const (
 	DesignerNameMax = 40
 )
 
-// NormalizeDesignerCode upper-cases and trims a designer code and checks it is
-// 2-10 letters or digits ("ak" -> "AK").
+// NormalizeDesignerCode trims and upper-cases a designer code ("ak" -> "AK")
+// and checks it is 2-10 characters: letters, digits, and special characters
+// are all allowed, spaces and control characters are not (a stray space would
+// split one designer into two codes).
 func NormalizeDesignerCode(s string) (string, error) {
 	code := strings.ToUpper(strings.TrimSpace(s))
-	if len(code) < DesignerCodeMin || len(code) > DesignerCodeMax {
-		return "", errors.New("the designer code must be 2-10 letters or digits")
+	n := utf8.RuneCountInString(code)
+	if n < DesignerCodeMin || n > DesignerCodeMax {
+		return "", errors.New("the designer code must be 2-10 characters")
 	}
 	for _, r := range code {
-		if !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
-			return "", errors.New("the designer code may contain only letters A-Z and digits")
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return "", errors.New("the designer code cannot contain spaces")
 		}
 	}
 	return code, nil
 }
 
-// NormalizeDesignerName trims and collapses whitespace in a designer's name and
-// checks it is 2-40 characters.
+// NormalizeDesignerName trims and collapses spaces in a designer's name and
+// checks it is 2-40 characters of letters and spaces only.
 func NormalizeDesignerName(s string) (string, error) {
 	name := strings.Join(strings.Fields(s), " ")
+	for _, r := range name {
+		if !IsDesignerNameRune(r) {
+			return "", errors.New("the name may contain only letters and spaces")
+		}
+	}
 	n := utf8.RuneCountInString(name)
 	if n < 2 {
 		return "", errors.New("please enter your name")
@@ -42,3 +51,7 @@ func NormalizeDesignerName(s string) (string, error) {
 	}
 	return name, nil
 }
+
+// IsDesignerNameRune reports whether r may appear in a designer's name: a
+// letter (any script) or a space.
+func IsDesignerNameRune(r rune) bool { return unicode.IsLetter(r) || r == ' ' }

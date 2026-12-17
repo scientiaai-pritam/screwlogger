@@ -348,7 +348,7 @@
     if (name == null) return;
     name = name.trim();
     if (!name || name === d.name) return;
-    api("/admin/api/designers/" + encodeURIComponent(d.code) + "/name", { method: "PUT", body: { name: name } })
+    api("/admin/api/designers/name", { method: "PUT", body: { code: d.code, name: name } })
       .then(function (res) {
         if (!authed(res)) return;
         toast("Designer renamed");

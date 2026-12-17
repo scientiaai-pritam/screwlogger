@@ -132,9 +132,12 @@ func handleDesignersList(store *Store) http.HandlerFunc {
 	}
 }
 
+// handleDesignerRename serves PUT /admin/api/designers/name {code, name}. The
+// code travels in the body, not the path: codes may contain "/", "?" or "#".
 func handleDesignerRename(store *Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
+			Code string `json:"code"`
 			Name string `json:"name"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -146,7 +149,7 @@ func handleDesignerRename(store *Store) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		code := r.PathValue("code")
+		code := body.Code
 		if err := store.RenameDesigner(code, name); err != nil {
 			if errors.Is(err, ErrUnknownDesigner) {
 				writeErr(w, http.StatusNotFound, "unknown designer")

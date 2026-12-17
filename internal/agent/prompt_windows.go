@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -89,6 +90,7 @@ const (
 	bnClicked        = 0
 	emLimitText      = 0x00C5
 	emSetReadOnly    = 0x00CF
+	emSetSel         = 0x00B1
 	vkReturn         = 0x0D
 	vkEscape         = 0x1B
 	vkMenu           = 0x12
@@ -292,7 +294,7 @@ func RunDesignerPrompt(known []protocol.Designer, pcName string, allowEscape boo
 	return ui.result, nil
 }
 
-const codeHint = "Type your designer code (2-10 letters or digits), then press Enter."
+const codeHint = "Type your designer code (2-10 characters, no spaces), then press Enter."
 
 func dialogWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	switch uint32(msg) {
@@ -310,6 +312,8 @@ func dialogWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		switch {
 		case id == idCode && code == enChange:
 			ui.codeChanged()
+		case id == idName && code == enChange:
+			ui.nameChanged()
 		case id == idStart && code == bnClicked:
 			ui.submit()
 		}
@@ -400,6 +404,28 @@ func (u *promptUI) codeChanged() {
 	} else {
 		u.setHint(codeHint, false)
 	}
+}
+
+// nameChanged drops anything but letters and spaces as it is typed or pasted,
+// so a digit or symbol never reaches the name box.
+func (u *promptUI) nameChanged() {
+	if u.autoFilled {
+		return // a known code's stored name, read-only
+	}
+	text := controlText(u.name)
+	clean := strings.Map(func(r rune) rune {
+		if protocol.IsDesignerNameRune(r) {
+			return r
+		}
+		return -1
+	}, text)
+	if clean == text {
+		return
+	}
+	setText(u.name, clean) // re-enters here once, with nothing left to strip
+	n := len(utf16.Encode([]rune(clean)))
+	procSendMessageW.Call(u.name, emSetSel, uintptr(n), uintptr(n))
+	u.setHint("Your name can contain only letters and spaces.", true)
 }
 
 func (u *promptUI) submit() {

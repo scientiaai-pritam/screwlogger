@@ -48,17 +48,28 @@ func TestIngestResponseWireFormat(t *testing.T) {
 	}
 }
 
-// Designer codes are 2-10 letters/digits, case-insensitive (stored upper-case);
-// the popup and the server both apply this rule.
-func TestNormalizeDesignerCode(t *testing.T) {
-	for in, want := range map[string]string{"ak": "AK", " ds01 ": "DS01", "ABCDEFGHIJ": "ABCDEFGHIJ"} {
+// Designer codes are 2-10 characters of letters, digits, or special characters
+// (no spaces), case-insensitive (stored upper-case). Names are letters and
+// spaces only. The popup and the server both apply these rules.
+func TestDesignerCodeAndNameRules(t *testing.T) {
+	for in, want := range map[string]string{"ak": "AK", " ds01 ": "DS01", "a-k#1/@": "A-K#1/@", "ABCDEFGHIJ": "ABCDEFGHIJ"} {
 		if got, err := protocol.NormalizeDesignerCode(in); err != nil || got != want {
 			t.Errorf("NormalizeDesignerCode(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "A", "ABCDEFGHIJK", "A-K", "A K"} {
+	for _, bad := range []string{"", "A", "ABCDEFGHIJK", "A K", "A\tK"} {
 		if _, err := protocol.NormalizeDesignerCode(bad); err == nil {
 			t.Errorf("NormalizeDesignerCode(%q) accepted, want an error", bad)
+		}
+	}
+	for in, want := range map[string]string{"  Ravi   Shah ": "Ravi Shah", "Aakash": "Aakash"} {
+		if got, err := protocol.NormalizeDesignerName(in); err != nil || got != want {
+			t.Errorf("NormalizeDesignerName(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "A", "Ravi2", "R. Shah", "Ravi-Shah"} {
+		if _, err := protocol.NormalizeDesignerName(bad); err == nil {
+			t.Errorf("NormalizeDesignerName(%q) accepted, want an error", bad)
 		}
 	}
 }
