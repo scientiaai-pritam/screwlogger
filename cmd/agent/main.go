@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,11 +36,15 @@ func main() {
 	dataDir := flag.String("data-dir", "", "data dir for -install (empty -> default)")
 	newExe := flag.String("new", "", "replacement binary path for -upgrade")
 	showVersion := flag.Bool("version", false, "print the agent build version and exit")
+	identify := flag.Bool("identify", false, "show the designer sign-in popup (launched by the monsvc service; reads the known designers as JSON on stdin, writes the answer as JSON on stdout)")
+	identifyTest := flag.Bool("identify-test", false, "show the designer popup for testing: Esc closes it, nothing is recorded")
 	flag.Parse()
 
 	switch {
 	case *showVersion:
 		fmt.Println(agent.Version)
+	case *identify, *identifyTest:
+		runIdentify(*identifyTest)
 	case *install:
 		runInstall(*serverURL, *token, *dataDir, *captureShares)
 	case *uninstall:
@@ -115,6 +120,25 @@ func runWatcher(idleSeconds int, captureTitles, captureShares bool) {
 	if err != nil && ctx.Err() == nil {
 		log.Fatalf("watcher: %v", err)
 	}
+}
+
+// runIdentify shows the designer popup in the user's session. Launched by the
+// service, stdin carries {"known": [...], "pc": "..."} and the answer goes to
+// stdout as one JSON line; the service records it. In test mode there is no
+// input and Esc closes the popup.
+func runIdentify(test bool) {
+	var in agent.PromptInput
+	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil && !test {
+		log.Fatalf("identify: reading input: %v", err) // test mode may run without input
+	}
+	if in.PC == "" {
+		in.PC, _ = os.Hostname()
+	}
+	d, err := agent.RunDesignerPrompt(in.Known, in.PC, test)
+	if err != nil {
+		log.Fatalf("identify: %v", err)
+	}
+	json.NewEncoder(os.Stdout).Encode(d)
 }
 
 // runInstall writes agent.yaml next to the binary and registers + starts the

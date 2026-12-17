@@ -20,6 +20,8 @@ func AdminAPI(store *Store, auth *AdminAuth) http.Handler {
 	api.HandleFunc("POST /admin/api/devices/{id}/revoke", handleDeviceRevoke(store))
 	api.HandleFunc("PUT /admin/api/devices/{id}/name", handleDeviceRename(store))
 	api.HandleFunc("DELETE /admin/api/devices/{id}", handleDeviceDelete(store))
+	api.HandleFunc("GET /admin/api/designers", handleDesignersList(store))
+	api.HandleFunc("PUT /admin/api/designers/name", handleDesignerRename(store))
 	api.HandleFunc("GET /admin/api/rules", handleRulesList(store))
 	api.HandleFunc("PUT /admin/api/rules", handleRuleUpsert(store))
 	api.HandleFunc("DELETE /admin/api/rules", handleRuleDelete(store))

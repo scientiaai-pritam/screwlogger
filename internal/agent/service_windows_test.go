@@ -145,7 +145,7 @@ func TestExecuteSessionChangePokes(t *testing.T) {
 	pokes := 0
 	h := &serviceHandler{
 		run:           func(ctx context.Context) error { <-ctx.Done(); return nil },
-		sessionChange: func() { pokes++ },
+		sessionChange: func(uint32, uint32) { pokes++ },
 	}
 	reqCh := make(chan svc.ChangeRequest)
 	statusCh := make(chan svc.Status, 8)

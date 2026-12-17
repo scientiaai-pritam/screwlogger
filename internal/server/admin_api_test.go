@@ -212,7 +212,7 @@ func TestAdminRuleApplyToHistoryRecategorizes(t *testing.T) {
 	}
 
 	// Case-insensitive re-map via ListEvents.
-	evs, err := s.ListEvents(devID, 1000, 1100, 10)
+	evs, err := s.ListEvents(devID, "", 1000, 1100, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestAdminRuleApplyToHistoryRecategorizes(t *testing.T) {
 	}
 
 	// And via DwellUsage: Production and Browser each own 10 s of [1000, 1020).
-	buckets, err := s.DwellUsage(devID, 1000, 1020, "category")
+	buckets, err := s.DwellUsage(devID, "", 1000, 1020, "category")
 	if err != nil {
 		t.Fatal(err)
 	}

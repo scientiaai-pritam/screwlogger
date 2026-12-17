@@ -208,6 +208,17 @@ version is: replace `monsvc.exe` on the server and restart it with the new `-age
 
 ## Deployment
 
+- **One-click install (`ScrewLogger-Setup.exe`)**: the server self-enrolls PCs when started with
+  `-enroll-key-file <file>` (`deploy\install-server.ps1` creates
+  `C:\ProgramData\ScrewLogger\enroll-key.txt`; `deploy\run-server.ps1` passes it). Build the
+  installer from a release with
+  `scripts\build-setup.ps1 -Release release\<ver>` (elevated, to read the key). It embeds that
+  release's `monsvc.exe`, the server URL, and the install key. On a PC: double-click → UAC → it adds
+  the Defender exclusions, installs the service to `C:\ScrewLogger`, and registers the PC by its
+  Windows computer name via `POST /v1/enroll`. Reinstalling on the same PC (same `MachineGuid`)
+  keeps the device and its history and re-issues its token; on a PC that already runs monsvc it
+  upgrades in place and keeps `agent.yaml`. Anyone with the setup.exe can enroll a PC — rotate the
+  key file and restart the server to revoke old copies.
 - **Install**: enroll the PC on the server first to get its `sl_` token (see Quick start), then
   from an elevated prompt run
   `monsvc.exe -install -server http://<server>:8080 -token sl_...`. The service runs as SYSTEM

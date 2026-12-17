@@ -34,7 +34,7 @@ func TestDwellUsageCapsGap(t *testing.T) {
 		hbeat("h1", 1000, "excel.exe", "Office", true),
 		hbeat("h2", 1100, "excel.exe", "Office", true), // 100 s gap
 	)
-	buckets, err := s.DwellUsage(devID, 1000, 1120, "app")
+	buckets, err := s.DwellUsage(devID, "", 1000, 1120, "app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestDwellUsageClipsTrailingHeartbeat(t *testing.T) {
 	s := openTestStore(t)
 	devID, _, _ := s.CreateDevice("PC-1")
 	insertHBs(t, s, devID, hbeat("h1", 1000, "excel.exe", "Office", true))
-	buckets, err := s.DwellUsage(devID, 1000, 1005, "app")
+	buckets, err := s.DwellUsage(devID, "", 1000, 1005, "app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestDwellUsageGroupsByCategory(t *testing.T) {
 		hbeat("h1", 1000, "excel.exe", "Office", true),
 		hbeat("h2", 1010, "word.exe", "Office", true),
 	)
-	buckets, err := s.DwellUsage(devID, 1000, 1020, "category")
+	buckets, err := s.DwellUsage(devID, "", 1000, 1020, "category")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestActiveRatioSplitsAndEmpty(t *testing.T) {
 		hbeat("h1", 1000, "excel.exe", "Office", true),
 		hbeat("h2", 1010, "excel.exe", "Office", false),
 	)
-	ar, err := s.ActiveRatio(devID, 1000, 1020)
+	ar, err := s.ActiveRatio(devID, "", 1000, 1020)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestActiveRatioSplitsAndEmpty(t *testing.T) {
 		t.Fatalf("ratio want 0.5, got %v", ar.Ratio)
 	}
 
-	empty, err := s.ActiveRatio(devID, 5000, 6000)
+	empty, err := s.ActiveRatio(devID, "", 5000, 6000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestListEventsOrderAndLimit(t *testing.T) {
 		hbeat("h1", 1000, "excel.exe", "Office", true),
 		hbeat("h2", 1010, "excel.exe", "Office", true),
 	)
-	rows, err := s.ListEvents(devID, 1000, 1100, 2)
+	rows, err := s.ListEvents(devID, "", 1000, 1100, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestListEventsOrderAndLimit(t *testing.T) {
 		t.Fatalf("h1 should be active, got %+v", rows[0])
 	}
 
-	all, err := s.ListEvents(devID, 1000, 1100, 0) // default limit
+	all, err := s.ListEvents(devID, "", 1000, 1100, 0) // default limit
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestFileUsageGroupsByDetailWithActiveSplit(t *testing.T) {
 		hbeatD("h2", 1010, "photoshop.exe", "Productive", false, "logo.psd"),
 		hbeatD("h3", 1020, "chrome.exe", "Browser", true, "Reference - Google Chrome"),
 	)
-	files, err := s.FileUsage(devID, "photoshop.exe", 1000, 1030)
+	files, err := s.FileUsage(devID, "", "photoshop.exe", 1000, 1030)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestFileUsageAppFilterAndExcludesEmptyDetail(t *testing.T) {
 		hbeat("h3", 1020, "excel.exe", "Office", true), // no detail at all
 	)
 	// App filter keeps only Photoshop files.
-	ps, err := s.FileUsage(devID, "photoshop.exe", 1000, 1030)
+	ps, err := s.FileUsage(devID, "", "photoshop.exe", 1000, 1030)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestFileUsageAppFilterAndExcludesEmptyDetail(t *testing.T) {
 		t.Fatalf("app filter = %+v, want only art.psd", ps)
 	}
 	// No filter: both detail-bearing rows, but never the empty-detail excel row.
-	all, err := s.FileUsage(devID, "", 1000, 1030)
+	all, err := s.FileUsage(devID, "", "", 1000, 1030)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestDwellUsageFleetAcrossDevices(t *testing.T) {
 	)
 	// Per-device capping: devA = 30 + 10 = 40, devB = 5 + 30 = 35, total 75.
 	// Without PARTITION BY device_id the interleaved LEAD would yield 45.
-	buckets, err := s.DwellUsage("", 1000, 1110, "app")
+	buckets, err := s.DwellUsage("", "", 1000, 1110, "app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +225,62 @@ func TestDwellUsageFleetAcrossDevices(t *testing.T) {
 	}
 	if buckets[0].Seconds != 75 {
 		t.Fatalf("want 75, got %d", buckets[0].Seconds)
+	}
+}
+
+// A designer handover on one PC: each designer's dwell runs until the next
+// heartbeat, whoever's it is, and filtering by one designer never borrows the
+// other's time. Unidentified time ("" stored) is selectable as "-".
+func TestDwellUsageByDesignerSplitsAtHandover(t *testing.T) {
+	s := openTestStore(t)
+	devID, _, _ := s.CreateDevice("PC-1")
+	hb := func(id string, ts int64, designer string) protocol.Heartbeat {
+		h := hbeat(id, ts, "photoshop.exe", "Design", true)
+		h.Designer = designer
+		return h
+	}
+	insertHBs(t, s, devID,
+		hb("h1", 1000, ""),   // before anyone identified: 10 s
+		hb("h2", 1010, "AK"), // AK: 1010→1020→1030 = 20 s
+		hb("h3", 1020, "AK"),
+		hb("h4", 1030, "RS"), // RS: 1030→1040 = 10 s (clipped at to)
+	)
+	byDesigner, err := s.DwellUsage(devID, "", 1000, 1040, "designer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, b := range byDesigner {
+		got[b.Key] = b.Seconds
+	}
+	if got["AK"] != 20 || got["RS"] != 10 || got[""] != 10 {
+		t.Fatalf("by designer = %v, want AK=20 RS=10 ''=10", got)
+	}
+	for designer, want := range map[string]int64{"AK": 20, "RS": 10, "-": 10} {
+		ar, err := s.ActiveRatio(devID, designer, 1000, 1040)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ar.TotalSeconds != want {
+			t.Fatalf("designer %q total = %d, want %d", designer, ar.TotalSeconds, want)
+		}
+	}
+}
+
+// The first name registered for a code is kept; a later sign-in spelling it
+// differently does not rename the designer (only the admin can).
+func TestRegisterDesignerKeepsFirstName(t *testing.T) {
+	s := openTestStore(t)
+	if d, err := s.RegisterDesigner("AK", "Aakash"); err != nil || d.Name != "Aakash" {
+		t.Fatalf("first register = %+v, %v", d, err)
+	}
+	if d, _ := s.RegisterDesigner("AK", "Akash"); d.Name != "Aakash" {
+		t.Fatalf("second register returned %q, want the stored Aakash", d.Name)
+	}
+	if err := s.RenameDesigner("AK", "Aakash Shah"); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.RegisterDesigner("AK", "Aakash"); d.Name != "Aakash Shah" {
+		t.Fatalf("after admin rename got %q", d.Name)
 	}
 }

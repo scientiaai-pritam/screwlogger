@@ -25,6 +25,7 @@
       <div class="brand">ScrewLogger</div>
       <nav id="nav" class="nav">
         <button class="nav-btn" data-panel="devices">Devices</button>
+        <button class="nav-btn" data-panel="designers">Designers</button>
         <button class="nav-btn" data-panel="rules">Rules</button>
         <button class="nav-btn" data-panel="keys">API keys</button>
         <button class="nav-btn" data-panel="dashboards">Dashboards</button>
@@ -45,6 +46,20 @@
           <table id="devices-table">
             <thead>
               <tr><th>Name</th><th>Last seen</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Designers -->
+      <section id="panel-designers" class="panel" hidden>
+        <h2>Designers</h2>
+        <p class="muted">Codes entered in the sign-in popup on the PCs. A code keeps the name first typed with it; rename here to correct it.</p>
+        <div class="table-wrap">
+          <table id="designers-table">
+            <thead>
+              <tr><th>Code</th><th>Name</th><th>First seen</th><th>Last seen</th><th></th></tr>
             </thead>
             <tbody></tbody>
           </table>
@@ -94,6 +109,8 @@
         <div class="inline-form dash-controls">
           <label for="device-select">Device</label>
           <select id="device-select"></select>
+          <label for="designer-select">Designer</label>
+          <select id="designer-select"></select>
           <label for="range-select">Range</label>
           <select id="range-select">
             <option value="today">Today</option>
@@ -112,6 +129,10 @@
           <div class="chart-card">
             <h3>Dwell by app</h3>
             <div class="chart-box" id="box-app"></div>
+          </div>
+          <div class="chart-card">
+            <h3>Time by designer</h3>
+            <div class="chart-box" id="box-designer"></div>
           </div>
           <div class="chart-card">
             <h3>Active / idle ratio</h3>
@@ -142,6 +163,8 @@
         <div class="inline-form dash-controls">
           <label for="shares-device">Device</label>
           <select id="shares-device"></select>
+          <label for="shares-designer">Designer</label>
+          <select id="shares-designer"></select>
           <label for="shares-range">Range</label>
           <select id="shares-range">
             <option value="today">Today</option>
@@ -160,7 +183,7 @@
         <div class="table-wrap">
           <table id="shares-table">
             <thead>
-              <tr><th>Time</th><th>Device</th><th>Medium</th><th>File</th><th>Destination</th><th>Size</th></tr>
+              <tr><th>Time</th><th>Device</th><th>Designer</th><th>Medium</th><th>File</th><th>Destination</th><th>Size</th></tr>
             </thead>
             <tbody></tbody>
           </table>

@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows/svc"
 
@@ -15,22 +16,26 @@ import (
 
 // serviceHandler is the svc.Handler for monsvc. run is injectable so the
 // Execute loop is testable without a real service control manager;
-// sessionChange (nil-safe) fires on WTS session events so the spawner can
-// reconcile immediately (spec §4.2).
+// sessionChange (nil-safe) fires on WTS session events (event type + session
+// ID) so the spawner and the designer popup can react immediately (spec §4.2).
 type serviceHandler struct {
 	run           func(ctx context.Context) error
-	sessionChange func()
+	sessionChange func(eventType, sessionID uint32)
 }
 
 // composeServiceRun builds the service-mode agent: the pipe server publishes
 // watcher samples, the spawner keeps a watcher alive, and the agent consumes
 // samples (no samples → no heartbeats).
-func composeServiceRun(cfg Config, exe string, now func() time.Time, pipe *PipeServer, sp *Spawner) func(context.Context) error {
+func composeServiceRun(cfg Config, exe string, now func() time.Time, pipe *PipeServer, sp *Spawner, prompter *designerPrompter) func(context.Context) error {
 	return func(ctx context.Context) error {
 		fg, idle := NewWin32Sources() // required by New; unused in service mode
 		a, err := New(cfg, fg, idle, now)
 		if err != nil {
 			return err
+		}
+		if prompter != nil {
+			a.SetDesignerSource(prompter.tracker.Code)
+			go prompter.Run(ctx)
 		}
 		samples := make(chan Sample, 128)
 		go pipe.Serve(ctx, samples)
@@ -75,9 +80,18 @@ func RunService(name string, cfg Config, now func() time.Time) error {
 	sp := NewSpawner(exe, cfg.IdleThresholdSeconds, pipe)
 	sp.CaptureTitles = cfg.ShouldCaptureTitles()
 	sp.CaptureShares = cfg.ShouldCaptureShares()
+	var prompter *designerPrompter
+	if cfg.ShouldPromptDesigner() {
+		prompter = newDesignerPrompter(cfg, exe)
+	}
 	h := &serviceHandler{
-		run:           composeServiceRun(cfg, exe, now, pipe, sp),
-		sessionChange: sp.Poke,
+		run: composeServiceRun(cfg, exe, now, pipe, sp, prompter),
+		sessionChange: func(eventType, sessionID uint32) {
+			sp.Poke()
+			if prompter != nil {
+				prompter.SessionEvent(eventType, sessionID)
+			}
+		},
 	}
 	return svc.Run(name, h)
 }
@@ -116,7 +130,7 @@ func (h *serviceHandler) Execute(args []string, req <-chan svc.ChangeRequest, st
 				status <- c.CurrentStatus
 			case svc.SessionChange:
 				if h.sessionChange != nil {
-					h.sessionChange()
+					h.sessionChange(c.EventType, sessionIDOf(c.EventData))
 				}
 			case svc.Stop, svc.Shutdown:
 				log.Printf("stop requested")
@@ -132,4 +146,18 @@ func (h *serviceHandler) Execute(args []string, req <-chan svc.ChangeRequest, st
 			}
 		}
 	}
+}
+
+var procRtlMoveMemory = kernel32.NewProc("RtlMoveMemory")
+
+// sessionIDOf reads the session ID from a SERVICE_CONTROL_SESSIONCHANGE
+// payload (WTSSESSION_NOTIFICATION: cbSize, dwSessionId). The SCM hands it over
+// as a raw address, so it is copied out rather than converted to a Go pointer.
+func sessionIDOf(eventData uintptr) uint32 {
+	if eventData == 0 {
+		return noConsoleSession
+	}
+	var n [2]uint32
+	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&n)), eventData, unsafe.Sizeof(n))
+	return n[1]
 }

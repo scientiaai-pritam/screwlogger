@@ -130,7 +130,7 @@ func TestDeleteDeviceRemovesRevokedAndHistory(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("device must be gone: rows=%+v err=%v", rows, err)
 	}
-	evs, err := s.ListEvents(id, 0, 1729900000, 10)
+	evs, err := s.ListEvents(id, "", 0, 1729900000, 10)
 	if err != nil || len(evs) != 0 {
 		t.Fatalf("heartbeats must be gone: evs=%+v err=%v", evs, err)
 	}
@@ -152,7 +152,7 @@ func TestDeleteDeviceRefusesActive(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("active device must survive: rows=%+v err=%v", rows, err)
 	}
-	evs, err := s.ListEvents(id, 0, 1729900000, 10)
+	evs, err := s.ListEvents(id, "", 0, 1729900000, 10)
 	if err != nil || len(evs) != 1 {
 		t.Fatalf("active device's history must survive: evs=%+v err=%v", evs, err)
 	}
