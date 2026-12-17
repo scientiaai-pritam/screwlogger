@@ -14,56 +14,64 @@ import (
 	"screwlogger/internal/protocol"
 )
 
-// The sign-in popup: a full-screen, always-on-top window asking which designer
-// is using the PC. Raw Win32 (the agent has no GUI toolkit). It cannot be
-// closed — no close box, Alt+F4 and Esc are ignored, it re-asserts itself on
-// top every second — until a valid code (and, for a code the server does not
-// know yet, a name) is entered.
+// The sign-in popup, styled like a UAC prompt: a translucent dark backdrop over
+// every monitor (it swallows clicks, so the desktop behind cannot be used) and
+// a small dialog centered on the primary monitor asking which designer is
+// using the PC. Raw Win32 (the agent has no GUI toolkit). It cannot be closed
+// — no close box, Alt+F4 and Esc are ignored, both windows re-assert
+// themselves on top every second — until a valid code (and, for a code the
+// server does not know yet, a name) is entered.
+//
+// The backdrop and the dialog are separate windows because a layered
+// (translucent) window makes its child controls translucent too; the dialog is
+// owned by the backdrop, which keeps it above it.
 
 var (
-	gdi32                   = windows.NewLazySystemDLL("gdi32.dll")
-	procRegisterClassExW    = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW     = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
-	procDestroyWindow       = user32.NewProc("DestroyWindow")
-	procGetMessageW         = user32.NewProc("GetMessageW")
-	procTranslateMessage    = user32.NewProc("TranslateMessage")
-	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
-	procIsDialogMessageW    = user32.NewProc("IsDialogMessageW")
-	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
-	procSetWindowTextW      = user32.NewProc("SetWindowTextW")
-	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
-	procSetWindowPos        = user32.NewProc("SetWindowPos")
-	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
-	procSetFocus            = user32.NewProc("SetFocus")
-	procSetTimer            = user32.NewProc("SetTimer")
-	procShowWindow          = user32.NewProc("ShowWindow")
-	procIsIconic            = user32.NewProc("IsIconic")
-	procLoadCursorW         = user32.NewProc("LoadCursorW")
-	procSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
-	procGetDC               = user32.NewProc("GetDC")
-	procReleaseDC           = user32.NewProc("ReleaseDC")
-	procKeybdEvent          = user32.NewProc("keybd_event")
-	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
-	procCreateFontW         = gdi32.NewProc("CreateFontW")
-	procCreateSolidBrush    = gdi32.NewProc("CreateSolidBrush")
-	procSetTextColor        = gdi32.NewProc("SetTextColor")
-	procSetBkColor          = gdi32.NewProc("SetBkColor")
-	procGetDeviceCaps       = gdi32.NewProc("GetDeviceCaps")
+	gdi32                          = windows.NewLazySystemDLL("gdi32.dll")
+	procRegisterClassExW           = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW            = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW             = user32.NewProc("DefWindowProcW")
+	procDestroyWindow              = user32.NewProc("DestroyWindow")
+	procGetMessageW                = user32.NewProc("GetMessageW")
+	procTranslateMessage           = user32.NewProc("TranslateMessage")
+	procDispatchMessageW           = user32.NewProc("DispatchMessageW")
+	procIsDialogMessageW           = user32.NewProc("IsDialogMessageW")
+	procPostQuitMessage            = user32.NewProc("PostQuitMessage")
+	procSetWindowTextW             = user32.NewProc("SetWindowTextW")
+	procGetSystemMetrics           = user32.NewProc("GetSystemMetrics")
+	procSetWindowPos               = user32.NewProc("SetWindowPos")
+	procSetForegroundWindow        = user32.NewProc("SetForegroundWindow")
+	procSetFocus                   = user32.NewProc("SetFocus")
+	procSetTimer                   = user32.NewProc("SetTimer")
+	procShowWindow                 = user32.NewProc("ShowWindow")
+	procIsIconic                   = user32.NewProc("IsIconic")
+	procLoadCursorW                = user32.NewProc("LoadCursorW")
+	procSetProcessDPIAware         = user32.NewProc("SetProcessDPIAware")
+	procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes")
+	procGetDC                      = user32.NewProc("GetDC")
+	procReleaseDC                  = user32.NewProc("ReleaseDC")
+	procKeybdEvent                 = user32.NewProc("keybd_event")
+	procGetModuleHandleW           = kernel32.NewProc("GetModuleHandleW")
+	procCreateFontW                = gdi32.NewProc("CreateFontW")
+	procCreateSolidBrush           = gdi32.NewProc("CreateSolidBrush")
+	procSetTextColor               = gdi32.NewProc("SetTextColor")
+	procSetBkColor                 = gdi32.NewProc("SetBkColor")
+	procGetDeviceCaps              = gdi32.NewProc("GetDeviceCaps")
 )
 
 const (
 	wsPopup        = 0x80000000
 	wsVisible      = 0x10000000
 	wsChild        = 0x40000000
-	wsClipChildren = 0x02000000
-	wsTabStop      = 0x00010000
 	wsBorder       = 0x00800000
+	wsTabStop      = 0x00010000
 	wsExTopmost    = 0x00000008
 	wsExToolWindow = 0x00000080
+	wsExLayered    = 0x00080000
+	lwaAlpha       = 0x00000002
 	esUppercase    = 0x0008
 	esAutoHScroll  = 0x0080
-	ssCenter       = 0x0001
+	ssCenterImage  = 0x0200
 	bsDefPush      = 0x0001
 
 	wmDestroy        = 0x0002
@@ -75,6 +83,7 @@ const (
 	wmTimer          = 0x0113
 	wmCtlColorEdit   = 0x0133
 	wmCtlColorStatic = 0x0138
+	wmLButtonDown    = 0x0201
 	scClose          = 0xF060
 	enChange         = 0x0300
 	bnClicked        = 0
@@ -101,6 +110,8 @@ const (
 	logPixelsY       = 90
 	clearTypeQuality = 5
 
+	backdropAlpha = 150 // 0-255: how dark the dimmed desktop is
+
 	idCode  = 101
 	idName  = 102
 	idStart = 103
@@ -109,6 +120,16 @@ const (
 var hwndTopmost = ^uintptr(0) // HWND_TOPMOST = (HWND)-1
 
 func rgb(r, g, b uint32) uintptr { return uintptr(r | g<<8 | b<<16) }
+
+// UAC-like palette: a blue header band over a light dialog body.
+var (
+	colorHeader   = rgb(30, 64, 120)
+	colorBody     = rgb(249, 250, 251)
+	colorText     = rgb(31, 41, 55)
+	colorHint     = rgb(107, 114, 128)
+	colorError    = rgb(220, 38, 38)
+	colorOnHeader = rgb(255, 255, 255)
+)
 
 type wndClassExW struct {
 	size       uint32
@@ -140,19 +161,23 @@ type winMsg struct {
 type promptUI struct {
 	known       map[string]string // code -> name
 	allowEscape bool
-	hwnd        uintptr
+	backdrop    uintptr
+	dialog      uintptr
+	header      uintptr
 	code, name  uintptr
 	hint        uintptr
 	hintIsError bool
 	autoFilled  bool // the name box holds a known code's name (read-only)
-	bg, panelBg uintptr
+	headerBrush uintptr
+	bodyBrush   uintptr
 	result      protocol.Designer
 	done        bool
 }
 
 var (
-	ui          *promptUI
-	promptWndCB = syscall.NewCallback(promptWndProc)
+	ui            *promptUI
+	dialogWndCB   = syscall.NewCallback(dialogWndProc)
+	backdropWndCB = syscall.NewCallback(backdropWndProc)
 )
 
 // RunDesignerPrompt shows the popup and blocks until a designer is entered.
@@ -169,78 +194,73 @@ func RunDesignerPrompt(known []protocol.Designer, pcName string, allowEscape boo
 		ui.known[d.Code] = d.Name
 	}
 	inst, _, _ := procGetModuleHandleW.Call(0)
-	ui.bg, _, _ = procCreateSolidBrush.Call(rgb(17, 24, 39))
-	ui.panelBg = ui.bg
 	cursor, _, _ := procLoadCursorW.Call(0, idcArrow)
-	className, _ := windows.UTF16PtrFromString("ScrewLoggerDesignerPrompt")
-	wc := wndClassExW{
-		wndProc: promptWndCB, instance: inst, cursor: cursor,
-		background: ui.bg, className: className,
+	black, _, _ := procCreateSolidBrush.Call(rgb(0, 0, 0))
+	ui.headerBrush, _, _ = procCreateSolidBrush.Call(colorHeader)
+	ui.bodyBrush, _, _ = procCreateSolidBrush.Call(colorBody)
+
+	backdropClass, err := registerClass("ScrewLoggerDesignerBackdrop", backdropWndCB, inst, cursor, black)
+	if err != nil {
+		return protocol.Designer{}, err
 	}
-	wc.size = uint32(unsafe.Sizeof(wc))
-	if r, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
+	dialogClass, err := registerClass("ScrewLoggerDesignerPrompt", dialogWndCB, inst, cursor, ui.bodyBrush)
+	if err != nil {
 		return protocol.Designer{}, err
 	}
 
+	// Backdrop: every monitor, translucent black.
 	vx, vy := sysMetric(smXVirtualScreen), sysMetric(smYVirtualScreen)
 	vw, vh := sysMetric(smCxVirtualScreen), sysMetric(smCyVirtualScreen)
-	title, _ := windows.UTF16PtrFromString("ScrewLogger - who is using this PC?")
-	hwnd, _, err := procCreateWindowExW.Call(wsExTopmost|wsExToolWindow, uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(title)), wsPopup|wsVisible|wsClipChildren,
-		uintptr(vx), uintptr(vy), uintptr(vw), uintptr(vh), 0, 0, inst, 0)
-	if hwnd == 0 {
-		return protocol.Designer{}, err
+	ui.backdrop = createWindow(wsExTopmost|wsExToolWindow|wsExLayered, backdropClass, "", wsPopup,
+		vx, vy, vw, vh, 0, 0, inst)
+	if ui.backdrop == 0 {
+		return protocol.Designer{}, errors.New("could not create the backdrop window")
 	}
-	ui.hwnd = hwnd
+	procSetLayeredWindowAttributes.Call(ui.backdrop, 0, backdropAlpha, lwaAlpha)
+	procShowWindow.Call(ui.backdrop, 5) // SW_SHOW
 
-	// Layout: a column centered on the primary monitor (which starts at 0,0 in
-	// virtual-screen coordinates; child positions are relative to the window).
+	// Dialog: small, centered on the primary monitor, owned by the backdrop.
 	s := dpiScale()
 	px := func(v float64) int32 { return int32(v * s) }
-	colW := px(520)
-	x0 := -vx + (sysMetric(smCxScreen)-colW)/2
-	y := -vy + sysMetric(smCyScreen)/2 - px(200)
-
-	fTitle := makeFont(px(34), 600)
-	fText := makeFont(px(17), 400)
-	fField := makeFont(px(24), 400)
-	fButton := makeFont(px(19), 600)
-
-	mk := func(class, text string, style uintptr, x, y, w, h int32, id uintptr, font uintptr) uintptr {
-		c, _ := windows.UTF16PtrFromString(class)
-		t, _ := windows.UTF16PtrFromString(text)
-		h1, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(t)),
-			wsChild|wsVisible|style, uintptr(x), uintptr(y), uintptr(w), uintptr(h), hwnd, id, inst, 0)
-		procSendMessageW.Call(h1, wmSetFont, font, 1)
-		return h1
+	w, h := px(460), px(352)
+	dx, dy := (sysMetric(smCxScreen)-w)/2, (sysMetric(smCyScreen)-h)/2
+	ui.dialog = createWindow(wsExTopmost|wsExToolWindow, dialogClass, "ScrewLogger", wsPopup|wsBorder|wsVisible,
+		dx, dy, w, h, ui.backdrop, 0, inst)
+	if ui.dialog == 0 {
+		procDestroyWindow.Call(ui.backdrop)
+		return protocol.Designer{}, errors.New("could not create the dialog window")
 	}
+
+	fTitle := makeFont(px(21), 600)
+	fText := makeFont(px(15), 400)
+	fField := makeFont(px(18), 400)
+	fButton := makeFont(px(15), 600)
+	mk := func(class, text string, style uintptr, x, y, cw, ch int32, id uintptr, font uintptr) uintptr {
+		c := createWindow(0, class, text, wsChild|wsVisible|style, x, y, cw, ch, ui.dialog, id, inst)
+		procSendMessageW.Call(c, wmSetFont, font, 1)
+		return c
+	}
+	pad, inner := px(24), w-2*px(24)
 	sub := "Enter your designer code to start working."
 	if pcName != "" {
 		sub = "Enter your designer code to start working on " + pcName + "."
 	}
 	if allowEscape {
-		sub += "  [TEST MODE - Esc closes]"
+		sub += "  [Test mode: Esc closes]"
 	}
-	mk("STATIC", "Who is using this PC?", ssCenter, x0, y, colW, px(50), 0, fTitle)
-	y += px(62)
-	mk("STATIC", sub, ssCenter, x0, y, colW, px(48), 0, fText)
-	y += px(66)
-	mk("STATIC", "Designer code", 0, x0, y, colW, px(26), 0, fText)
-	y += px(28)
-	ui.code = mk("EDIT", "", wsBorder|wsTabStop|esUppercase|esAutoHScroll, x0, y, px(140), px(40), idCode, fField)
+	ui.header = mk("STATIC", "   Who is using this PC?", ssCenterImage, 0, 0, w, px(60), 0, fTitle)
+	mk("STATIC", sub, 0, pad, px(76), inner, px(40), 0, fText)
+	mk("STATIC", "Designer code", 0, pad, px(124), inner, px(22), 0, fText)
+	ui.code = mk("EDIT", "", wsBorder|wsTabStop|esUppercase|esAutoHScroll, pad, px(146), px(200), px(32), idCode, fField)
 	procSendMessageW.Call(ui.code, emLimitText, protocol.DesignerCodeMax, 0)
-	y += px(56)
-	mk("STATIC", "Your name", 0, x0, y, colW, px(26), 0, fText)
-	y += px(28)
-	ui.name = mk("EDIT", "", wsBorder|wsTabStop|esAutoHScroll, x0, y, colW, px(40), idName, fField)
+	mk("STATIC", "Your name", 0, pad, px(188), inner, px(22), 0, fText)
+	ui.name = mk("EDIT", "", wsBorder|wsTabStop|esAutoHScroll, pad, px(210), inner, px(32), idName, fField)
 	procSendMessageW.Call(ui.name, emLimitText, protocol.DesignerNameMax, 0)
-	y += px(54)
-	ui.hint = mk("STATIC", "", 0, x0, y, colW, px(48), 0, fText)
-	y += px(56)
-	mk("BUTTON", "Start", bsDefPush|wsTabStop, x0+colW-px(160), y, px(160), px(46), idStart, fButton)
-	ui.setHint("Type your 2-3 letter code, then press Enter.", false)
+	ui.hint = mk("STATIC", "", 0, pad, px(252), inner, px(40), 0, fText)
+	mk("BUTTON", "Start", bsDefPush|wsTabStop, w-pad-px(112), px(300), px(112), px(34), idStart, fButton)
+	ui.setHint(codeHint, false)
 
-	procSetTimer.Call(hwnd, 1, 1000, 0)
+	procSetTimer.Call(ui.dialog, 1, 1000, 0)
 	ui.bringToFront()
 	procSetFocus.Call(ui.code)
 
@@ -256,11 +276,11 @@ func RunDesignerPrompt(known []protocol.Designer, pcName string, allowEscape boo
 		}
 		if m.message == wmKeyDown && m.wParam == vkEscape {
 			if ui.allowEscape {
-				procDestroyWindow.Call(hwnd)
+				procDestroyWindow.Call(ui.backdrop) // takes the owned dialog with it
 			}
 			continue
 		}
-		if r, _, _ := procIsDialogMessageW.Call(hwnd, uintptr(unsafe.Pointer(&m))); r != 0 {
+		if r, _, _ := procIsDialogMessageW.Call(ui.dialog, uintptr(unsafe.Pointer(&m))); r != 0 {
 			continue
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
@@ -272,7 +292,9 @@ func RunDesignerPrompt(known []protocol.Designer, pcName string, allowEscape boo
 	return ui.result, nil
 }
 
-func promptWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+const codeHint = "Type your designer code (2-10 letters or digits), then press Enter."
+
+func dialogWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	switch uint32(msg) {
 	case wmClose:
 		return 0 // no closing (Alt+F4)
@@ -292,21 +314,25 @@ func promptWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			ui.submit()
 		}
 		return 0
-	case wmCtlColorStatic, wmCtlColorEdit:
+	case wmCtlColorEdit:
+		return 0 // default white edit box
+	case wmCtlColorStatic:
 		hdc := wParam
-		if uint32(msg) == wmCtlColorEdit {
-			return 0 // default white edit box
+		if lParam == ui.header {
+			procSetTextColor.Call(hdc, colorOnHeader)
+			procSetBkColor.Call(hdc, colorHeader)
+			return ui.headerBrush
 		}
-		color := rgb(229, 231, 235)
+		color := colorText
 		if lParam == ui.hint {
-			color = rgb(156, 163, 175)
+			color = colorHint
 			if ui.hintIsError {
-				color = rgb(248, 113, 113)
+				color = colorError
 			}
 		}
 		procSetTextColor.Call(hdc, color)
-		procSetBkColor.Call(hdc, rgb(17, 24, 39))
-		return ui.panelBg
+		procSetBkColor.Call(hdc, colorBody)
+		return ui.bodyBrush
 	case wmDestroy:
 		procPostQuitMessage.Call(0)
 		return 0
@@ -315,23 +341,43 @@ func promptWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	return r
 }
 
-// bringToFront keeps the popup restored, topmost, and (when Windows allows)
-// focused. The Alt tap is the usual way for a background process to be allowed
-// to take the foreground.
-func (u *promptUI) bringToFront() {
-	if r, _, _ := procIsIconic.Call(u.hwnd); r != 0 {
-		procShowWindow.Call(u.hwnd, swRestore)
+// backdropWndProc: the dimmed desktop. It cannot be closed, and a click on it
+// just brings the dialog back to the front.
+func backdropWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	switch uint32(msg) {
+	case wmClose:
+		return 0
+	case wmSysCommand:
+		if wParam&0xFFF0 == scClose {
+			return 0
+		}
+	case wmLButtonDown:
+		if ui.dialog != 0 {
+			ui.bringToFront()
+		}
+		return 0
 	}
-	procSetWindowPos.Call(u.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
-	if fg, _, _ := procGetForegroundWindow.Call(); fg != u.hwnd && !u.isChild(fg) {
+	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wParam, lParam)
+	return r
+}
+
+// bringToFront keeps both windows restored, topmost (dialog above backdrop),
+// and the dialog focused when Windows allows it. The Alt tap is the usual way
+// for a background process to be allowed to take the foreground.
+func (u *promptUI) bringToFront() {
+	for _, h := range []uintptr{u.backdrop, u.dialog} {
+		if r, _, _ := procIsIconic.Call(h); r != 0 {
+			procShowWindow.Call(h, swRestore)
+		}
+		procSetWindowPos.Call(h, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
+	}
+	if fg, _, _ := procGetForegroundWindow.Call(); fg != u.dialog && fg != u.code && fg != u.name {
 		procKeybdEvent.Call(vkMenu, 0, 0, 0)
-		procSetForegroundWindow.Call(u.hwnd)
+		procSetForegroundWindow.Call(u.dialog)
 		procKeybdEvent.Call(vkMenu, 0, keyEventfKeyUp, 0)
 		procSetFocus.Call(u.code)
 	}
 }
-
-func (u *promptUI) isChild(h uintptr) bool { return h != 0 && (h == u.code || h == u.name) }
 
 // codeChanged fills in the name of a known code (read-only: a code keeps the
 // name first registered with it) and frees the name box for a new code.
@@ -352,7 +398,7 @@ func (u *promptUI) codeChanged() {
 	if len(code) >= protocol.DesignerCodeMin {
 		u.setHint("New code? Type your name too, then press Enter.", false)
 	} else {
-		u.setHint("Type your 2-3 letter code, then press Enter.", false)
+		u.setHint(codeHint, false)
 	}
 }
 
@@ -372,12 +418,36 @@ func (u *promptUI) submit() {
 		}
 	}
 	u.result, u.done = protocol.Designer{Code: code, Name: name}, true
-	procDestroyWindow.Call(u.hwnd)
+	procDestroyWindow.Call(u.backdrop) // takes the owned dialog with it
 }
 
 func (u *promptUI) setHint(text string, isError bool) {
 	u.hintIsError = isError
 	setText(u.hint, text)
+}
+
+func registerClass(name string, proc, inst, cursor, background uintptr) (*uint16, error) {
+	className, _ := windows.UTF16PtrFromString(name)
+	wc := wndClassExW{wndProc: proc, instance: inst, cursor: cursor, background: background, className: className}
+	wc.size = uint32(unsafe.Sizeof(wc))
+	if r, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
+		return nil, err
+	}
+	return className, nil
+}
+
+func createWindow(exStyle uintptr, class any, text string, style uintptr, x, y, w, h int32, parent, id, inst uintptr) uintptr {
+	var c *uint16
+	switch v := class.(type) {
+	case *uint16:
+		c = v
+	case string:
+		c, _ = windows.UTF16PtrFromString(v)
+	}
+	t, _ := windows.UTF16PtrFromString(text)
+	hwnd, _, _ := procCreateWindowExW.Call(exStyle, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(t)), style,
+		uintptr(x), uintptr(y), uintptr(w), uintptr(h), parent, id, inst, 0)
+	return hwnd
 }
 
 func setText(hwnd uintptr, text string) {

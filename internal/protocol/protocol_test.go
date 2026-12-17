@@ -47,3 +47,18 @@ func TestIngestResponseWireFormat(t *testing.T) {
 		t.Fatalf("missing %s in %s", `"accepted"`, b)
 	}
 }
+
+// Designer codes are 2-10 letters/digits, case-insensitive (stored upper-case);
+// the popup and the server both apply this rule.
+func TestNormalizeDesignerCode(t *testing.T) {
+	for in, want := range map[string]string{"ak": "AK", " ds01 ": "DS01", "ABCDEFGHIJ": "ABCDEFGHIJ"} {
+		if got, err := protocol.NormalizeDesignerCode(in); err != nil || got != want {
+			t.Errorf("NormalizeDesignerCode(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "A", "ABCDEFGHIJK", "A-K", "A K"} {
+		if _, err := protocol.NormalizeDesignerCode(bad); err == nil {
+			t.Errorf("NormalizeDesignerCode(%q) accepted, want an error", bad)
+		}
+	}
+}
