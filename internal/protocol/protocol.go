@@ -86,3 +86,22 @@ type ShareBatch struct {
 	DeviceSentAt  int64        `json:"device_sent_at"`
 	Shares        []ShareEvent `json:"shares"`
 }
+
+// EnrollRequest is the body of POST /v1/enroll: a PC registering itself with
+// the shared install key baked into ScrewLogger-Setup.exe. MachineID is the
+// Windows MachineGuid, so reinstalling on the same PC re-issues that PC's token
+// instead of creating a duplicate device.
+type EnrollRequest struct {
+	EnrollKey string `json:"enroll_key"`
+	MachineID string `json:"machine_id"`
+	Hostname  string `json:"hostname"`
+}
+
+// EnrollResponse is the 200 body of POST /v1/enroll. Token is the device's
+// plaintext sl_ token, returned once; the server stores only its hash.
+type EnrollResponse struct {
+	DeviceID string `json:"device_id"`
+	Name     string `json:"name"`
+	Token    string `json:"token"`
+	Reused   bool   `json:"reused"` // true when an existing device for this MachineID was re-issued
+}

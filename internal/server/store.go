@@ -101,13 +101,18 @@ func OpenStore(dbPath string) (*Store, error) {
 // this adds it to one that predates the column. A duplicate-column error means
 // the migration already ran, so it is ignored.
 func migrate(db *sql.DB) error {
-	if _, err := db.Exec(`ALTER TABLE heartbeats ADD COLUMN detail TEXT NOT NULL DEFAULT ''`); err != nil {
-		if strings.Contains(err.Error(), "duplicate column name") {
-			return nil
+	for _, stmt := range []string{
+		`ALTER TABLE heartbeats ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
+		// machine_id is the Windows MachineGuid of a self-enrolled PC ('' for
+		// devices enrolled by name), so a reinstall finds its own device.
+		`ALTER TABLE devices ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return err
 		}
-		return err
 	}
-	return nil
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_devices_machine ON devices(machine_id)`)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -186,23 +191,60 @@ func (s *Store) InsertShareEvents(deviceID string, agentSentAt int64, evs []prot
 // CreateDevice enrolls a device and returns its one-time plaintext token.
 // Only the sha256 hash is stored (spec §6).
 func (s *Store) CreateDevice(name string) (string, string, error) {
-	idBytes := make([]byte, 8)
-	if _, err := rand.Read(idBytes); err != nil {
+	deviceID, token, err := newDeviceCredentials()
+	if err != nil {
 		return "", "", err
 	}
-	deviceID := hex.EncodeToString(idBytes)
-	tokBytes := make([]byte, 32)
-	if _, err := rand.Read(tokBytes); err != nil {
-		return "", "", err
-	}
-	token := "sl_" + base64.RawURLEncoding.EncodeToString(tokBytes)
-	hash := hashToken(token)
-	_, err := s.db.Exec(`INSERT INTO devices (id, name, token_hash, enrolled_at) VALUES (?, ?, ?, ?)`,
-		deviceID, name, hash, time.Now().Unix())
+	_, err = s.db.Exec(`INSERT INTO devices (id, name, token_hash, enrolled_at) VALUES (?, ?, ?, ?)`,
+		deviceID, name, hashToken(token), time.Now().Unix())
 	if err != nil {
 		return "", "", err
 	}
 	return deviceID, token, nil
+}
+
+// EnrollMachine registers a self-enrolling PC by its MachineGuid. When a
+// non-revoked device already carries that machine ID (a reinstall), it keeps
+// its ID, name, and history and gets a fresh token — the old token stops
+// working. Otherwise a new device named name is created. reused reports which.
+func (s *Store) EnrollMachine(machineID, name string) (deviceID, devName, token string, reused bool, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", "", "", false, err
+	}
+	defer tx.Rollback()
+	newID, token, err := newDeviceCredentials()
+	if err != nil {
+		return "", "", "", false, err
+	}
+	err = tx.QueryRow(`SELECT id, name FROM devices WHERE machine_id = ? AND revoked_at IS NULL
+		ORDER BY enrolled_at DESC LIMIT 1`, machineID).Scan(&deviceID, &devName)
+	switch {
+	case err == nil:
+		reused = true
+		_, err = tx.Exec(`UPDATE devices SET token_hash = ? WHERE id = ?`, hashToken(token), deviceID)
+	case errors.Is(err, sql.ErrNoRows):
+		deviceID, devName = newID, name
+		_, err = tx.Exec(`INSERT INTO devices (id, name, token_hash, enrolled_at, machine_id) VALUES (?, ?, ?, ?, ?)`,
+			deviceID, devName, hashToken(token), time.Now().Unix(), machineID)
+	}
+	if err != nil {
+		return "", "", "", false, err
+	}
+	return deviceID, devName, token, reused, tx.Commit()
+}
+
+// newDeviceCredentials returns a fresh random device ID and sl_ token.
+func newDeviceCredentials() (string, string, error) {
+	idBytes := make([]byte, 8)
+	if _, err := rand.Read(idBytes); err != nil {
+		return "", "", err
+	}
+	tokBytes := make([]byte, 32)
+	if _, err := rand.Read(tokBytes); err != nil {
+		return "", "", err
+	}
+	return hex.EncodeToString(idBytes), "sl_" + base64.RawURLEncoding.EncodeToString(tokBytes), nil
 }
 
 // DeviceIDByToken resolves a plaintext token to a device, or an error.
