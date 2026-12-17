@@ -24,6 +24,17 @@ type Heartbeat struct {
 	// is backward-compatible — it is omitted from the wire when empty, and an
 	// older server simply ignores the field (schema_version is unchanged).
 	Detail string `json:"detail,omitempty"`
+	// Designer is the code of the designer who confirmed they are using the PC
+	// (the sign-in popup), empty until someone has identified. Omitted from the
+	// wire when empty, so older servers and agents are unaffected.
+	Designer string `json:"designer,omitempty"`
+}
+
+// Designer is one entry of the server's designer registry: a short code the
+// designer types at sign-in and the name first entered with it.
+type Designer struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
 }
 
 // AgentVersionResponse is the body of GET /v1/agent/version: the agent release
@@ -76,6 +87,7 @@ type ShareEvent struct {
 	Path        string `json:"path,omitempty"`        // full path at the destination, when known
 	Destination string `json:"destination,omitempty"` // e.g. the drive root "E:\\" for USB
 	SizeBytes   int64  `json:"size_bytes,omitempty"`  // file size when it could be stat'd, else 0
+	Designer    string `json:"designer,omitempty"`    // designer code at the time, as on Heartbeat
 }
 
 // ShareBatch is the body of POST /v1/ingest/shares. It mirrors IngestBatch so

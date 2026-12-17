@@ -71,7 +71,7 @@ func TestRecategorizeCaseInsensitive(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("want 1 changed, got %d", n)
 	}
-	evs, err := s.ListEvents(devID, 1000, 1100, 10)
+	evs, err := s.ListEvents(devID, "", 1000, 1100, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

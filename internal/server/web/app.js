@@ -80,13 +80,14 @@
   }
 
   function switchPanel(name) {
-    ["devices", "rules", "keys", "dashboards", "shares"].forEach(function (p) {
+    ["devices", "designers", "rules", "keys", "dashboards", "shares"].forEach(function (p) {
       $("#panel-" + p).hidden = (p !== name);
     });
     document.querySelectorAll(".nav-btn").forEach(function (b) {
       b.classList.toggle("active", b.getAttribute("data-panel") === name);
     });
     if (name === "devices") loadDevices();
+    if (name === "designers") loadDesigners();
     if (name === "rules") loadRules();
     if (name === "keys") loadKeys();
     if (name === "dashboards") loadDashboards();
@@ -276,6 +277,85 @@
     });
   }
 
+  /* ---------- Designers ---------- */
+  // Code -> name, refreshed whenever a panel that shows designers loads.
+  var designerNames = {};
+
+  function designerLabel(code) {
+    if (!code) return "Unidentified";
+    return designerNames[code] ? code + " \u00b7 " + designerNames[code] : code;
+  }
+
+  function fetchDesigners() {
+    return api("/admin/api/designers").then(function (res) {
+      if (!authed(res)) return null;
+      designerNames = {};
+      (res.data || []).forEach(function (d) { designerNames[d.code] = d.name; });
+      return res.data || [];
+    });
+  }
+
+  // Designer filter: "" = everyone, "-" = time before anyone identified.
+  function fillDesignerOptions(selId, designers) {
+    var sel = $(selId);
+    var prev = sel.value;
+    sel.textContent = "";
+    [["", "All designers"]].concat((designers || []).map(function (d) {
+      return [d.code, d.code + " \u00b7 " + d.name];
+    })).concat([["-", "Unidentified"]]).forEach(function (pair) {
+      var o = document.createElement("option");
+      o.value = pair[0];
+      o.textContent = pair[1];
+      sel.appendChild(o);
+    });
+    if (prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; })) sel.value = prev;
+  }
+
+  function loadDesigners() {
+    fetchDesigners().then(function (designers) {
+      if (!designers) return;
+      var tbody = $("#designers-table tbody");
+      tbody.textContent = "";
+      if (!designers.length) {
+        var tr = document.createElement("tr");
+        var td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "empty";
+        td.textContent = "No designer has signed in on a PC yet.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      designers.forEach(function (d) {
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          "<td><code>" + esc(d.code) + "</code></td>" +
+          "<td>" + esc(d.name) + "</td>" +
+          "<td>" + esc(fmtTs(d.first_seen)) + "</td>" +
+          "<td>" + esc(fmtTs(d.last_seen)) + "</td>" +
+          '<td class="actions"></td>';
+        var ren = document.createElement("button");
+        ren.textContent = "Rename";
+        ren.addEventListener("click", function () { renameDesigner(d); });
+        tr.querySelector("td.actions").appendChild(ren);
+        tbody.appendChild(tr);
+      });
+    });
+  }
+
+  function renameDesigner(d) {
+    var name = prompt("Name for designer " + d.code, d.name);
+    if (name == null) return;
+    name = name.trim();
+    if (!name || name === d.name) return;
+    api("/admin/api/designers/" + encodeURIComponent(d.code) + "/name", { method: "PUT", body: { name: name } })
+      .then(function (res) {
+        if (!authed(res)) return;
+        toast("Designer renamed");
+        loadDesigners();
+      });
+  }
+
   /* ---------- Rules ---------- */
   function loadRules() {
     api("/admin/api/rules").then(function (res) {
@@ -451,10 +531,11 @@
   }
 
   function loadDashboards() {
-    // Populate the device selector once per visit, then render charts.
-    api("/admin/api/devices").then(function (res) {
-      if (!authed(res)) return;
-      populateDeviceSelect(res.data || []);
+    // Populate the device and designer selectors once per visit, then render.
+    Promise.all([api("/admin/api/devices"), fetchDesigners()]).then(function (rs) {
+      if (!authed(rs[0]) || !rs[1]) return;
+      populateDeviceSelect(rs[0].data || []);
+      fillDesignerOptions("#designer-select", rs[1]);
       renderDashboards();
     });
   }
@@ -462,7 +543,9 @@
   function renderDashboards() {
     var w = rangeWindow($("#range-select").value);
     var device = $("#device-select").value || "";
-    var q = "from=" + w.from + "&to=" + w.to + (device ? "&device=" + encodeURIComponent(device) : "");
+    var designer = $("#designer-select").value || "";
+    var q = "from=" + w.from + "&to=" + w.to + (device ? "&device=" + encodeURIComponent(device) : "") +
+      (designer ? "&designer=" + encodeURIComponent(designer) : "");
 
     var fileApp = $("#file-app").value.trim();
     var filesQ = q + (fileApp ? "&app=" + encodeURIComponent(fileApp) : "");
@@ -472,7 +555,8 @@
       api("/admin/api/usage?group_by=app&" + q),
       api("/admin/api/active-ratio?" + q),
       api("/admin/api/events?limit=10000&" + q),
-      api("/admin/api/files?" + filesQ)
+      api("/admin/api/files?" + filesQ),
+      api("/admin/api/usage?group_by=designer&" + q)
     ];
     Promise.all(jobs).then(function (rs) {
       if (!authed(rs[0])) return;
@@ -481,6 +565,9 @@
       renderRatio(rs[2].data);
       renderHourly(rs[3].data, w.to);
       renderFiles(rs[4].data, fileApp);
+      var byDesigner = rs[5].data || {};
+      (byDesigner.buckets || []).forEach(function (b) { b.key = designerLabel(b.key); });
+      renderBar("box-designer", "chart-designer", "designer", byDesigner);
     });
   }
 
@@ -553,9 +640,10 @@
   }
 
   function loadShares() {
-    api("/admin/api/devices").then(function (res) {
-      if (!authed(res)) return;
-      fillDeviceOptions("#shares-device", res.data || []);
+    Promise.all([api("/admin/api/devices"), fetchDesigners()]).then(function (rs) {
+      if (!authed(rs[0]) || !rs[1]) return;
+      fillDeviceOptions("#shares-device", rs[0].data || []);
+      fillDesignerOptions("#shares-designer", rs[1]);
       renderShares();
     });
   }
@@ -564,8 +652,10 @@
     var w = rangeWindow($("#shares-range").value);
     var device = $("#shares-device").value || "";
     var medium = $("#shares-medium").value || "";
+    var designer = $("#shares-designer").value || "";
     var q = "from=" + w.from + "&to=" + w.to +
       (device ? "&device=" + encodeURIComponent(device) : "") +
+      (designer ? "&designer=" + encodeURIComponent(designer) : "") +
       (medium ? "&medium=" + encodeURIComponent(medium) : "");
     api("/admin/api/shares?" + q).then(function (res) {
       if (!authed(res)) return;
@@ -575,7 +665,7 @@
       if (!shares.length) {
         var tr = document.createElement("tr");
         var td = document.createElement("td");
-        td.colSpan = 6;
+        td.colSpan = 7;
         td.className = "empty";
         td.textContent = "No file-sharing activity for this range.";
         tr.appendChild(td);
@@ -587,6 +677,7 @@
         tr.innerHTML =
           "<td>" + esc(fmtTs(s.ts)) + "</td>" +
           "<td>" + esc(s.device_name || "") + "</td>" +
+          "<td>" + esc(designerLabel(s.designer)) + "</td>" +
           '<td><span class="medium-badge medium-' + esc(s.medium) + '">' + esc(mediumLabel(s.medium)) + "</span></td>" +
           '<td class="file-name" title="' + esc(s.path || s.file) + '">' + esc(s.file) + "</td>" +
           "<td>" + esc(s.destination || "") + "</td>" +
@@ -753,6 +844,8 @@
   on("#rule-cancel", "click", resetRuleForm);
   on("#key-form", "submit", createKey);
   on("#device-select", "change", renderDashboards);
+  on("#designer-select", "change", renderDashboards);
+  on("#shares-designer", "change", renderShares);
   on("#range-select", "change", renderDashboards);
   on("#file-app", "change", renderDashboards);
   on("#refresh-dash", "click", renderDashboards);

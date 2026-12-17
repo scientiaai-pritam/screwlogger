@@ -141,7 +141,7 @@ func handleUsage(store *Store) http.HandlerFunc {
 		if groupBy == "" {
 			groupBy = "category"
 		}
-		if groupBy != "category" && groupBy != "app" {
+		if groupBy != "category" && groupBy != "app" && groupBy != "designer" {
 			writeErr(w, http.StatusBadRequest, "invalid group_by")
 			return
 		}
@@ -150,7 +150,7 @@ func handleUsage(store *Store) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, "invalid from/to")
 			return
 		}
-		buckets, err := store.DwellUsage(q.Get("device"), from, to, groupBy)
+		buckets, err := store.DwellUsage(q.Get("device"), q.Get("designer"), from, to, groupBy)
 		if err != nil {
 			log.Printf("query api: usage: %v", err)
 			writeErr(w, http.StatusInternalServerError, "storage error")
@@ -171,7 +171,7 @@ func handleActiveRatio(store *Store) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, "invalid from/to")
 			return
 		}
-		ar, err := store.ActiveRatio(q.Get("device"), from, to)
+		ar, err := store.ActiveRatio(q.Get("device"), q.Get("designer"), from, to)
 		if err != nil {
 			log.Printf("query api: active ratio: %v", err)
 			writeErr(w, http.StatusInternalServerError, "storage error")
@@ -202,7 +202,7 @@ func handleEvents(store *Store) http.HandlerFunc {
 			}
 			limit = int(n)
 		}
-		rows, err := store.ListEvents(q.Get("device"), from, to, limit)
+		rows, err := store.ListEvents(q.Get("device"), q.Get("designer"), from, to, limit)
 		if err != nil {
 			log.Printf("query api: events: %v", err)
 			writeErr(w, http.StatusInternalServerError, "storage error")
@@ -227,7 +227,7 @@ func handleFiles(store *Store) http.HandlerFunc {
 			return
 		}
 		app := q.Get("app")
-		files, err := store.FileUsage(q.Get("device"), app, from, to)
+		files, err := store.FileUsage(q.Get("device"), q.Get("designer"), app, from, to)
 		if err != nil {
 			log.Printf("query api: files: %v", err)
 			writeErr(w, http.StatusInternalServerError, "storage error")
@@ -265,7 +265,7 @@ func handleShares(store *Store) http.HandlerFunc {
 			limit = int(n)
 		}
 		medium := q.Get("medium")
-		rows, err := store.ListShareEvents(q.Get("device"), medium, from, to, limit)
+		rows, err := store.ListShareEvents(q.Get("device"), q.Get("designer"), medium, from, to, limit)
 		if err != nil {
 			log.Printf("query api: shares: %v", err)
 			writeErr(w, http.StatusInternalServerError, "storage error")

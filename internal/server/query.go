@@ -32,6 +32,9 @@ type EventRow struct {
 	// document), empty for apps outside the capture set. Omitted from JSON when
 	// empty so existing consumers see no change for uncaptured apps.
 	Detail string `json:"detail,omitempty"`
+	// Designer is the code of the designer identified at the time ('' before
+	// anyone identified, or from an agent without the sign-in popup).
+	Designer string `json:"designer,omitempty"`
 }
 
 // FileBucket is per-file dwell time: how long a single document/page was in the
@@ -50,19 +53,22 @@ type FileBucket struct {
 
 // dwellCTE is the shared window SQL for dwell queries. The single %s is the
 // device filter clause (" AND device_id = :device" or ""); the <group> column
-// is interpolated separately via the switch in DwellUsage.
+// is interpolated separately via the switch in DwellUsage. The designer filter
+// is applied to the dwell rows (designerWhere), never inside rng: pairing must
+// see every heartbeat of the device so a designer's last row ends exactly when
+// the next one, whoever's it is, begins.
 const dwellCTE = `
 WITH rng AS (
-  SELECT device_id, ts, app, category, active FROM heartbeats
+  SELECT device_id, ts, app, category, active, designer FROM heartbeats
   WHERE ts >= :from AND ts < :to%s
 ),
 paired AS (
-  SELECT device_id, ts, app, category, active,
+  SELECT device_id, ts, app, category, active, designer,
          LEAD(ts) OVER (PARTITION BY device_id ORDER BY ts) AS next_ts
   FROM rng
 ),
 dwell AS (
-  SELECT app, category, active,
+  SELECT app, category, active, designer,
          MIN(COALESCE(next_ts, :to), :to) - ts AS raw,
          CASE WHEN MIN(COALESCE(next_ts, :to), :to) - ts > :cap THEN :cap
               ELSE MIN(COALESCE(next_ts, :to), :to) - ts END AS secs
@@ -78,9 +84,18 @@ func deviceClause(deviceID string) string {
 	return " AND device_id = :device"
 }
 
+// designerWhere returns the dwell-row filter for one designer code, or "" for
+// everyone.
+func designerWhere(designer string) string {
+	if designer == "" {
+		return ""
+	}
+	return " WHERE designer = :designer"
+}
+
 // dwellArgs returns the named args shared by dwell queries, plus :device when
-// a single device is requested.
-func dwellArgs(deviceID string, from, to int64) []any {
+// a single device is requested and :designer when one designer is.
+func dwellArgs(deviceID, designer string, from, to int64) []any {
 	args := []any{
 		sql.Named("from", from),
 		sql.Named("to", to),
@@ -89,26 +104,40 @@ func dwellArgs(deviceID string, from, to int64) []any {
 	if deviceID != "" {
 		args = append(args, sql.Named("device", deviceID))
 	}
+	if designer != "" {
+		args = append(args, sql.Named("designer", designerValue(designer)))
+	}
 	return args
 }
 
+// designerValue maps the API's "-" (unidentified time) to the stored ''.
+func designerValue(designer string) string {
+	if designer == "-" {
+		return ""
+	}
+	return designer
+}
+
 // DwellUsage returns total dwell seconds per group, sorted by seconds DESC.
-// groupBy is "category" or "app"; anything else is an error (the store maps the
-// enum to a column name, never via user string concat).
-func (s *Store) DwellUsage(deviceID string, from, to int64, groupBy string) ([]Bucket, error) {
+// groupBy is "category", "app", or "designer"; anything else is an error (the
+// store maps the enum to a column name, never via user string concat).
+// designer "" covers everyone; "-" selects unidentified time.
+func (s *Store) DwellUsage(deviceID, designer string, from, to int64, groupBy string) ([]Bucket, error) {
 	var group string
 	switch groupBy {
 	case "category":
 		group = "category"
 	case "app":
 		group = "app"
+	case "designer":
+		group = "designer"
 	default:
 		return nil, fmt.Errorf("unknown group_by %q", groupBy)
 	}
 	q := fmt.Sprintf(dwellCTE+`
-SELECT %s AS key, SUM(secs) AS seconds FROM dwell GROUP BY %s ORDER BY seconds DESC`,
-		deviceClause(deviceID), group, group)
-	rows, err := s.db.Query(q, dwellArgs(deviceID, from, to)...)
+SELECT %s AS key, SUM(secs) AS seconds FROM dwell%s GROUP BY %s ORDER BY seconds DESC`,
+		deviceClause(deviceID), group, designerWhere(designer), group)
+	rows, err := s.db.Query(q, dwellArgs(deviceID, designer, from, to)...)
 	if err != nil {
 		return nil, err
 	}
@@ -125,14 +154,14 @@ SELECT %s AS key, SUM(secs) AS seconds FROM dwell GROUP BY %s ORDER BY seconds D
 }
 
 // ActiveRatio returns dwell seconds split by active vs idle over [from, to).
-func (s *Store) ActiveRatio(deviceID string, from, to int64) (ActiveRatio, error) {
+func (s *Store) ActiveRatio(deviceID, designer string, from, to int64) (ActiveRatio, error) {
 	q := fmt.Sprintf(dwellCTE+`
 SELECT
   COALESCE(SUM(CASE WHEN active = 1 THEN secs END), 0) AS active_seconds,
   COALESCE(SUM(CASE WHEN active = 0 THEN secs END), 0) AS idle_seconds
-FROM dwell`, deviceClause(deviceID))
+FROM dwell%s`, deviceClause(deviceID), designerWhere(designer))
 	var ar ActiveRatio
-	err := s.db.QueryRow(q, dwellArgs(deviceID, from, to)...).Scan(&ar.ActiveSeconds, &ar.IdleSeconds)
+	err := s.db.QueryRow(q, dwellArgs(deviceID, designer, from, to)...).Scan(&ar.ActiveSeconds, &ar.IdleSeconds)
 	if err != nil {
 		return ActiveRatio{}, err
 	}
@@ -155,28 +184,31 @@ FROM dwell`, deviceClause(deviceID))
 // event begins, whatever app it is), then the app/detail filter is applied to
 // the dwell rows. Each row's seconds are capped at protocol.MaxHeartbeatGap so a
 // suspended or closed PC never fabricates time against a file.
-func (s *Store) FileUsage(deviceID, app string, from, to int64) ([]FileBucket, error) {
+func (s *Store) FileUsage(deviceID, designer, app string, from, to int64) ([]FileBucket, error) {
 	appClause := ""
-	args := dwellArgs(deviceID, from, to)
+	args := dwellArgs(deviceID, designer, from, to)
+	if designer != "" {
+		appClause = " AND designer = :designer"
+	}
 	if app != "" {
 		// Case-insensitive: the executable's on-disk casing varies by app
 		// (chrome.exe vs Photoshop.exe for CS6), but callers filter with a
 		// lowercase name, so match without regard to case.
-		appClause = " AND app = :app COLLATE NOCASE"
+		appClause += " AND app = :app COLLATE NOCASE"
 		args = append(args, sql.Named("app", app))
 	}
 	q := fmt.Sprintf(`
 WITH rng AS (
-  SELECT device_id, ts, app, active, detail FROM heartbeats
+  SELECT device_id, ts, app, active, detail, designer FROM heartbeats
   WHERE ts >= :from AND ts < :to%s
 ),
 paired AS (
-  SELECT device_id, ts, app, active, detail,
+  SELECT device_id, ts, app, active, detail, designer,
          LEAD(ts) OVER (PARTITION BY device_id ORDER BY ts) AS next_ts
   FROM rng
 ),
 dwell AS (
-  SELECT app, detail, active, ts,
+  SELECT app, detail, active, ts, designer,
          CASE WHEN MIN(COALESCE(next_ts, :to), :to) - ts > :cap THEN :cap
               ELSE MIN(COALESCE(next_ts, :to), :to) - ts END AS secs
   FROM paired
@@ -222,23 +254,28 @@ type ShareEventRow struct {
 	Path        string `json:"path,omitempty"`
 	Destination string `json:"destination,omitempty"`
 	SizeBytes   int64  `json:"size_bytes"`
+	Designer    string `json:"designer,omitempty"`
 }
 
 // ListShareEvents returns recorded share events in [from, to), newest first.
 // medium is an optional filter (e.g. "usb"); "" returns every medium. limit is
 // clamped to [1, 10000]; values <= 0 default to 1000.
-func (s *Store) ListShareEvents(deviceID, medium string, from, to int64, limit int) ([]ShareEventRow, error) {
+func (s *Store) ListShareEvents(deviceID, designer, medium string, from, to int64, limit int) ([]ShareEventRow, error) {
 	if limit <= 0 {
 		limit = 1000
 	} else if limit > 10000 {
 		limit = 10000
 	}
-	q := `SELECT s.id, s.device_id, d.name, s.ts, s.medium, s.file, s.path, s.destination, s.size_bytes
+	q := `SELECT s.id, s.device_id, d.name, s.ts, s.medium, s.file, s.path, s.destination, s.size_bytes, s.designer
 		FROM share_events s JOIN devices d ON d.id = s.device_id WHERE s.ts >= ? AND s.ts < ?`
 	args := []any{from, to}
 	if deviceID != "" {
 		q += ` AND s.device_id = ?`
 		args = append(args, deviceID)
+	}
+	if designer != "" {
+		q += ` AND s.designer = ?`
+		args = append(args, designerValue(designer))
 	}
 	if medium != "" {
 		q += ` AND s.medium = ?`
@@ -254,7 +291,7 @@ func (s *Store) ListShareEvents(deviceID, medium string, from, to int64, limit i
 	var out []ShareEventRow
 	for rows.Next() {
 		var e ShareEventRow
-		if err := rows.Scan(&e.ID, &e.DeviceID, &e.DeviceName, &e.TS, &e.Medium, &e.File, &e.Path, &e.Destination, &e.SizeBytes); err != nil {
+		if err := rows.Scan(&e.ID, &e.DeviceID, &e.DeviceName, &e.TS, &e.Medium, &e.File, &e.Path, &e.Destination, &e.SizeBytes, &e.Designer); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -264,17 +301,21 @@ func (s *Store) ListShareEvents(deviceID, medium string, from, to int64, limit i
 
 // ListEvents returns raw heartbeats in [from, to), ordered by ts ASC. limit is
 // clamped to [1, 10000]; values <= 0 default to 1000.
-func (s *Store) ListEvents(deviceID string, from, to int64, limit int) ([]EventRow, error) {
+func (s *Store) ListEvents(deviceID, designer string, from, to int64, limit int) ([]EventRow, error) {
 	if limit <= 0 {
 		limit = 1000
 	} else if limit > 10000 {
 		limit = 10000
 	}
-	q := `SELECT id, ts, app, category, active, detail FROM heartbeats WHERE ts >= ? AND ts < ?`
+	q := `SELECT id, ts, app, category, active, detail, designer FROM heartbeats WHERE ts >= ? AND ts < ?`
 	args := []any{from, to}
 	if deviceID != "" {
 		q += ` AND device_id = ?`
 		args = append(args, deviceID)
+	}
+	if designer != "" {
+		q += ` AND designer = ?`
+		args = append(args, designerValue(designer))
 	}
 	q += ` ORDER BY ts ASC LIMIT ?`
 	args = append(args, limit)
@@ -287,7 +328,7 @@ func (s *Store) ListEvents(deviceID string, from, to int64, limit int) ([]EventR
 	for rows.Next() {
 		var e EventRow
 		var active int
-		if err := rows.Scan(&e.ID, &e.TS, &e.App, &e.Category, &active, &e.Detail); err != nil {
+		if err := rows.Scan(&e.ID, &e.TS, &e.App, &e.Category, &active, &e.Detail, &e.Designer); err != nil {
 			return nil, err
 		}
 		e.Active = active != 0

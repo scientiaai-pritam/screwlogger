@@ -47,6 +47,11 @@ type Agent struct {
 	shareMu        sync.Mutex
 	shareWG        sync.WaitGroup
 
+	// designer returns the code of the designer identified at sign-in ("" for
+	// none); nil when the popup is off. Heartbeats and share events carry it.
+	designer     func() string
+	lastDesigner string // designer on the last emitted heartbeat (guarded by Observe's caller)
+
 	// mu serializes ALL Buffer access. Buffer is not safe for concurrent use
 	// (no internal lock): it shares one file descriptor and mutable offsets
 	// (ackedOff/size, Seek-based scans, compaction rewrites that close and
@@ -144,14 +149,33 @@ func (a *Agent) captureDetail(app string) string {
 	return ExtractDetail(app, a.title.ForegroundTitle())
 }
 
+// SetDesignerSource sets where heartbeats and share events get the current
+// designer code from. Call before Run/RunSamples.
+func (a *Agent) SetDesignerSource(f func() string) { a.designer = f }
+
+func (a *Agent) designerCode() string {
+	if a.designer == nil {
+		return ""
+	}
+	return a.designer()
+}
+
 // Observe feeds one foreground/active reading through the heartbeat builder,
 // categorizer, and buffer. Console mode calls it per tick; service mode calls
 // it per pipe sample. detail is the (possibly empty) foreground-context string.
 func (a *Agent) Observe(app string, active bool, detail string) {
+	designer := a.designerCode()
+	if designer != a.lastDesigner {
+		// A new designer starts a new heartbeat now, so the handover time is
+		// exact instead of waiting out the keep-alive.
+		a.builder.started = false
+		a.lastDesigner = designer
+	}
 	hb := a.builder.ObserveDetail(app, active, detail)
 	if hb == nil {
 		return
 	}
+	hb.Designer = designer
 	hb.ID = uuid.NewString()
 	hb.Category = a.rules.Categorize(app)
 	a.mu.Lock()
@@ -246,6 +270,9 @@ func (a *Agent) emitShare(e protocol.ShareEvent) {
 	}
 	if e.TS == 0 {
 		e.TS = a.now().Unix()
+	}
+	if e.Designer == "" {
+		e.Designer = a.designerCode()
 	}
 	a.shareMu.Lock()
 	defer a.shareMu.Unlock()

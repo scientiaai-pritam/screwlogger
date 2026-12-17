@@ -62,7 +62,7 @@ func TestListShareEventsFilterAndOrder(t *testing.T) {
 		shareEvt("s3", 2000, protocol.MediumUSB, "c.ai", `F:\`),
 	)
 	// No medium filter: newest-first across media.
-	all, err := s.ListShareEvents(devID, "", 0, 9999, 0)
+	all, err := s.ListShareEvents(devID, "", "", 0, 9999, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestListShareEventsFilterAndOrder(t *testing.T) {
 		t.Fatalf("row must carry its device: %+v", all[0])
 	}
 	// Medium filter restricts to usb.
-	usb, err := s.ListShareEvents(devID, protocol.MediumUSB, 0, 9999, 0)
+	usb, err := s.ListShareEvents(devID, "", protocol.MediumUSB, 0, 9999, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestListShareEventsFilterAndOrder(t *testing.T) {
 		}
 	}
 	// Window excludes s1 (ts 1000) when from=1500.
-	win, _ := s.ListShareEvents(devID, "", 1500, 9999, 0)
+	win, _ := s.ListShareEvents(devID, "", "", 1500, 9999, 0)
 	if len(win) != 2 {
 		t.Fatalf("windowed count=%d, want 2", len(win))
 	}
@@ -127,7 +127,7 @@ func TestShareIngestEndToEnd(t *testing.T) {
 	if ir.Accepted != 1 {
 		t.Fatalf("accepted=%d, want 1", ir.Accepted)
 	}
-	rows, _ := s.ListShareEvents(devID, "", 0, 9e9, 0)
+	rows, _ := s.ListShareEvents(devID, "", "", 0, 9e9, 0)
 	if len(rows) != 1 || rows[0].File != "secret.psd" || rows[0].Destination != `E:\` {
 		t.Fatalf("stored row wrong: %+v", rows)
 	}

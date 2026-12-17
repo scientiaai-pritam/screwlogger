@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS share_events (
 );
 CREATE INDEX IF NOT EXISTS idx_share_device_ts ON share_events(device_id, ts);
 CREATE INDEX IF NOT EXISTS idx_share_ts ON share_events(ts);
+CREATE TABLE IF NOT EXISTS designers (
+  code TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL
+);
 `
 
 // Store wraps the SQLite database (WAL mode, spec §4).
@@ -106,6 +112,10 @@ func migrate(db *sql.DB) error {
 		// machine_id is the Windows MachineGuid of a self-enrolled PC ('' for
 		// devices enrolled by name), so a reinstall finds its own device.
 		`ALTER TABLE devices ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
+		// designer is the code typed into the sign-in popup ('' = unidentified,
+		// or an agent without the popup).
+		`ALTER TABLE heartbeats ADD COLUMN designer TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE share_events ADD COLUMN designer TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err
@@ -127,8 +137,8 @@ func (s *Store) InsertHeartbeats(deviceID string, agentSentAt int64, hbs []proto
 	}
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO heartbeats
-		(id, device_id, ts, app, category, active, received_at, agent_sent_at, detail)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(id, device_id, ts, app, category, active, received_at, agent_sent_at, detail, designer)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return 0, err
 	}
@@ -140,7 +150,7 @@ func (s *Store) InsertHeartbeats(deviceID string, agentSentAt int64, hbs []proto
 		if h.Active {
 			active = 1
 		}
-		res, err := stmt.Exec(h.ID, deviceID, h.TS, h.App, h.Category, active, receivedAt, agentSentAt, h.Detail)
+		res, err := stmt.Exec(h.ID, deviceID, h.TS, h.App, h.Category, active, receivedAt, agentSentAt, h.Detail, h.Designer)
 		if err != nil {
 			return 0, err
 		}
@@ -165,8 +175,8 @@ func (s *Store) InsertShareEvents(deviceID string, agentSentAt int64, evs []prot
 	}
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO share_events
-		(id, device_id, ts, medium, file, path, destination, size_bytes, received_at, agent_sent_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(id, device_id, ts, medium, file, path, destination, size_bytes, received_at, agent_sent_at, designer)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return 0, err
 	}
@@ -174,7 +184,7 @@ func (s *Store) InsertShareEvents(deviceID string, agentSentAt int64, evs []prot
 	receivedAt := time.Now().Unix()
 	var accepted int64
 	for _, e := range evs {
-		res, err := stmt.Exec(e.ID, deviceID, e.TS, e.Medium, e.File, e.Path, e.Destination, e.SizeBytes, receivedAt, agentSentAt)
+		res, err := stmt.Exec(e.ID, deviceID, e.TS, e.Medium, e.File, e.Path, e.Destination, e.SizeBytes, receivedAt, agentSentAt, e.Designer)
 		if err != nil {
 			return 0, err
 		}

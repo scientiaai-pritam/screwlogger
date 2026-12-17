@@ -33,6 +33,14 @@ type Config struct {
 	// It only has effect when CaptureShares is also on. Defaults to OFF so USB /
 	// browser-upload share tracking can ship without SMB for this deployment.
 	CaptureSMB *bool `yaml:"capture_smb"`
+	// DesignerPrompt shows the full-screen "who is using this PC" popup at
+	// sign-in and on unlock after a long lock, and tags every heartbeat and
+	// share event with the code entered. Absent defaults to on;
+	// `designer_prompt: false` turns it off for a PC.
+	DesignerPrompt *bool `yaml:"designer_prompt"`
+	// DesignerRelockMinutes is how long the PC must stay locked before an
+	// unlock asks again (default 30).
+	DesignerRelockMinutes int `yaml:"designer_relock_minutes"`
 	PollInterval        time.Duration `yaml:"-"`
 	FlushInterval       time.Duration `yaml:"-"`
 	MaxBufferBytes      int64         `yaml:"-"`
@@ -54,6 +62,18 @@ func (c Config) ShouldCaptureShares() bool { return c.CaptureShares == nil || *c
 // ShouldCaptureSMB reports whether ETW SMB network-share tracking is on. Absent
 // config (nil) defaults to OFF. Requires ShouldCaptureShares() as well.
 func (c Config) ShouldCaptureSMB() bool { return c.CaptureSMB != nil && *c.CaptureSMB }
+
+// ShouldPromptDesigner reports whether the sign-in designer popup is on.
+// Absent config (nil) defaults to on.
+func (c Config) ShouldPromptDesigner() bool { return c.DesignerPrompt == nil || *c.DesignerPrompt }
+
+// DesignerRelock is the lock duration after which an unlock asks again.
+func (c Config) DesignerRelock() time.Duration {
+	if c.DesignerRelockMinutes <= 0 {
+		return 30 * time.Minute
+	}
+	return time.Duration(c.DesignerRelockMinutes) * time.Minute
+}
 
 // LoadConfig reads the agent YAML config and applies defaults (spec §3.1: idle 180s).
 func LoadConfig(path string) (Config, error) {
